@@ -247,7 +247,11 @@ spec:
     mon:
       requests:
         cpu: 500m
-        memory: 1536Mi
+        # ceil64(1.25 x 684), the 30-day max working set as of 2026-10-30, a
+        # window that spans the 10-27 NVMe-swap resyncs. mon_memory_target
+        # stays at its 2 GiB default, which the 120 MB store cannot fill, and
+        # the 4Gi limit covers any spike.
+        memory: 896Mi
       limits:
         memory: 4Gi
     osd:
