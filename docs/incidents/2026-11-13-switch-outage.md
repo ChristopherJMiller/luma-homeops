@@ -210,3 +210,38 @@ nodes while top is unavailable.
 
 The pause has no automatic expiry: resume after repair and verification,
 rather than assuming physical access or networking recovers on a calendar date.
+
+## Resolution on 2026-12-01
+
+The cause was the 10G SFP+ module in switch port 27, top's port. It failed on
+2026-11-13 and hung the switch's management CPU at every boot, while the
+switching chip kept forwarding. That one fault explains the dead link on top,
+the unreachable management address and the missing VLAN isolation. No firmware
+update was involved; the switch still runs 3.00.003.
+
+What happened at the rack, in order:
+
+1. Power-cycling the switch changed nothing. With the module pulled, it booted.
+2. Holding the reset pinhole through a power cycle had factory-reset it, so it
+   came back at `192.168.10.200` with no VLANs. The recovery steps are in
+   `switch/README.md` terms: VLAN 99 and port 2 over SNMP, the VLAN 99
+   interface in the web UI, then `swctl plan`, `apply`, `save` and `backup`.
+3. After one of the power cycles the Archer access point answered DHCP from
+   `192.168.0.254` before the router did. Middle and bottom took `.13` and
+   `.82`, and etcd, the API and Ceph stalled for about ten minutes until each
+   node's cable was re-seated. The Archer's DHCP server is now off
+   (`tools/apctl`).
+4. Top moved to copper port 23 at 1 Gb/s. Its Talos had sat half-booted since
+   2026-11-13 with no data partition mounted, and did not recover when the link
+   returned. A hard restart through the BMC brought it back as `top`, with etcd
+   in sync, in about a minute.
+5. Six Spilo pods were stuck on `data directory has invalid permissions` after
+   the API outage and were deleted, which is the fix in `docs/node-rebuild.md`.
+
+Still open when this was written:
+
+- Ceph is backfilling 59 HDD placement groups onto top; expect a day or more.
+- Restore steps 4 to 6 above (the paused Applications and lowered requests)
+  wait for Ceph to be clean.
+- Static addresses on the nodes, so no DHCP server can move them again.
+- A replacement SFP+ module for port 27. Do not reinsert the failed one.
