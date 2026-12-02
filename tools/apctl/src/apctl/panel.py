@@ -112,7 +112,7 @@ class Panel:
         self.firmware()
         self.rebooting = True
         self._click("UPDATE")                # opens the confirmation
-        self.page.locator(".su-dialog:visible, .msg-wrap:visible").get_by_text("UPDATE", exact=True).last.click(timeout=8000)
+        self.page.locator(".su-modal:visible, .su-dialog:visible, .msg-wrap:visible").get_by_text("UPDATE", exact=True).last.click(timeout=8000)
         last = ""
         for _ in range(30):
             self.page.wait_for_timeout(10000)
