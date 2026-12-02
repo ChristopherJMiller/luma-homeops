@@ -379,6 +379,7 @@ automation:
     description: >-
       While the insert is in, the vent fan runs exactly when free cooling is wanted;
       resyncs on the first known value after a reload and when Climate Auto comes back on.
+      Not in Christmas tree season, when the plug powers the tree (christmas_tree.yaml).
     triggers:
       # 10 min hysteresis on real changes ...
       - trigger: state
@@ -402,6 +403,10 @@ automation:
       - condition: state
         entity_id: binary_sensor.window_insert_installed
         state: "on"
+      # Exactly "off": while the season is unknown (a reload), the plug is left alone.
+      - condition: state
+        entity_id: binary_sensor.christmas_tree_season
+        state: "off"
       - condition: template
         value_template: >-
           {{ states('binary_sensor.free_cooling_wanted') in ['on', 'off']

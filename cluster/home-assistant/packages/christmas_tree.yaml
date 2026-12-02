@@ -1,0 +1,84 @@
+---
+# Christmas tree. From 1 December to 6 January the vent fan's plug
+# (switch.vent_fan_switch) powers the tree instead: the fan is out of the slider
+# for the winter. In season the plug is light.christmas_tree, a living room
+# light; climate.yaml leaves it alone. Out of season the light is unavailable
+# and the plug is the vent fan again, with nothing to edit on either date.
+#
+# The tree follows the bookshelf lamp's pattern: on after sunset while someone is
+# home. It is in light.living_room_all, so the house emptying and the All off
+# chip switch it off; the room scenes leave it as it is. A manual off sticks
+# until the next sunset or arrival.
+#
+# GitOps source of truth (see bedroom.yaml header for the mount mechanism).
+template:
+  - binary_sensor:
+      - name: Christmas Tree Season
+        unique_id: christmas_tree_season
+        icon: mdi:pine-tree
+        state: "{{ now().month == 12 or (now().month == 1 and now().day <= 6) }}"
+  - light:
+      - name: Christmas Tree
+        unique_id: christmas_tree
+        icon: mdi:pine-tree
+        state: "{{ is_state('switch.vent_fan_switch', 'on') }}"
+        availability: >-
+          {{ is_state('binary_sensor.christmas_tree_season', 'on')
+             and states('switch.vent_fan_switch') in ['on', 'off'] }}
+        turn_on:
+          - action: switch.turn_on
+            target:
+              entity_id: switch.vent_fan_switch
+        turn_off:
+          - action: switch.turn_off
+            target:
+              entity_id: switch.vent_fan_switch
+
+automation:
+  - id: christmas_tree_on
+    alias: Christmas Tree - On After Sunset
+    description: In season, below the horizon with the house occupied, the tree is on.
+    triggers:
+      - trigger: sun
+        event: sunset
+        id: sunset
+      - trigger: state
+        entity_id: binary_sensor.house_occupied
+        from: "off"
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.christmas_tree_season
+        state: "on"
+      # sun.sun may not read below_horizon yet when the sunset trigger itself fires
+      - condition: or
+        conditions:
+          - condition: trigger
+            id: sunset
+          - condition: state
+            entity_id: sun.sun
+            state: below_horizon
+      - condition: state
+        entity_id: binary_sensor.house_occupied
+        state: "on"
+    actions:
+      - action: light.turn_on
+        target:
+          entity_id: light.christmas_tree
+    mode: single
+
+  - id: christmas_tree_off_at_sunrise
+    alias: Christmas Tree - Off at Sunrise
+    description: In season, a tree left on overnight goes off when the sun is up.
+    triggers:
+      - trigger: sun
+        event: sunrise
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.christmas_tree_season
+        state: "on"
+    actions:
+      - action: light.turn_off
+        target:
+          entity_id: light.christmas_tree
+    mode: single

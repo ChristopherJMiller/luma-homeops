@@ -20,6 +20,8 @@ light:
       - light.desk_underlight
       - light.camp_lamp
       - light.bookshelf_lamp
+      # Unavailable out of season (christmas_tree.yaml), when the plug is the vent fan.
+      - light.christmas_tree
   - platform: group
     name: Bedroom All
     unique_id: bedroom_all
