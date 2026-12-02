@@ -9,8 +9,13 @@ def test_parse_fields_pairs_label_with_next_line():
     assert parse_fields(text) == {"Firmware Version": "1.1.9 Build 20231115", "Hardware Version": "Archer AXE75 v1.0"}
 
 
+def test_parse_fields_without_colons():
+    text = "Firmware Version\n1.3.2 Build 20250107\nHardware Version\nArcher AXE75 v1.0\nWhat's New\n"
+    assert parse_fields(text) == {"Firmware Version": "1.3.2 Build 20250107", "Hardware Version": "Archer AXE75 v1.0"}
+
+
 def test_parse_fields_skips_label_without_value():
-    assert parse_fields("IP Address:\nSubnet Mask:\n255.255.255.0\n") == {"Subnet Mask": "255.255.255.0"}
+    assert parse_fields("IP Address:\nDefault Gateway:\n192.168.0.1\n") == {"Default Gateway": "192.168.0.1"}
 
 
 def test_load_password(tmp_path):

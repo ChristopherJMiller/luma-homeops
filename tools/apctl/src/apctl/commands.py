@@ -38,6 +38,18 @@ def cmd_dhcp(args):
     print(f"dhcp server: {before} -> {after}")
 
 
+def cmd_firmware(args):
+    with connect() as p:
+        fw = p.firmware()
+        print(f"firmware: {fw['running']}  (latest: {fw['latest']})")
+        if not args.update:
+            return
+        if not args.yes:
+            raise ApctlError("the update takes Wi-Fi down for about three minutes; pass --yes")
+        p.update_firmware(progress=lambda line: print(f"  {line}", flush=True))
+    print("update sent; when the AP answers again run `apctl status` (the DHCP mode must still be off)")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="apctl", description="Archer AXE75 access point")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -45,4 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
     d = sub.add_parser("dhcp", help="show or set the DHCP server mode")
     d.add_argument("mode", nargs="?", choices=DHCP_MODES)
     d.set_defaults(func=cmd_dhcp)
+    f = sub.add_parser("firmware", help="show the firmware, or install the next one the AP offers")
+    f.add_argument("--update", action="store_true")
+    f.add_argument("--yes", action="store_true", help="accept the Wi-Fi outage")
+    f.set_defaults(func=cmd_firmware)
     return parser
