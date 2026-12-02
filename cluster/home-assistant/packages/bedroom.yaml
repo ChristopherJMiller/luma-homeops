@@ -57,7 +57,7 @@ automation:
     alias: Bedroom - Button Toggles the Blinds
     description: >-
       Bedroom Button (SONOFF SNZB-01P), single press: either blind open = close both,
-      both closed = open both. Double and long press are unassigned.
+      both closed = open both. Long press is the lights (below); double press is unassigned.
     triggers:
       - trigger: state
         entity_id: sensor.bedroom_button_action
@@ -74,4 +74,32 @@ automation:
           - action: cover.open_cover_tilt
             target:
               entity_id: [cover.window_left, cover.window_right]
+    mode: single
+
+  # Same button, long press. Lamps only through the room scripts, so the mode chip
+  # on the dashboard and adaptive lighting's manual control stay in step.
+  - id: bedroom_button_lights
+    alias: Bedroom - Button Hold Toggles Bright and Auto
+    description: >-
+      Bedroom Button, long press: bedroom lamps to Bright; if the room is already in
+      Bright, back to Auto (adaptive lighting, lamps on).
+    triggers:
+      - trigger: state
+        entity_id: sensor.bedroom_button_action
+        to: long
+    actions:
+      - if:
+          - condition: state
+            entity_id: input_select.bedroom_light_mode
+            state: Bright
+        then:
+          - action: script.room_auto
+            data:
+              room: bedroom
+              turn_on: true
+        else:
+          - action: script.room_scene
+            data:
+              room: bedroom
+              scene: Bright
     mode: single
