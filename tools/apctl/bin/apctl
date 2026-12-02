@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# apctl — the Archer AXE75 access point: status and its DHCP server. See tools/apctl/README.md.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# A library path leaked from the desktop session breaks the nix-built Chromium.
+unset LD_LIBRARY_PATH
+exec env PYTHONPATH="$here/src${PYTHONPATH:+:$PYTHONPATH}" python3 -m apctl "$@"
