@@ -16,6 +16,12 @@ DHCP_MODES = ("auto", "on", "off")
 SETTLE_MS = 3500
 # Radio buttons: `su-radio` on firmware 1.3.x, `radio-label` on 1.1.x.
 RADIO = "label.su-radio, label.radio-label"
+# The save bar's button. 1.5.x shows it only once a setting has changed and
+# marks it data-cy="footerSaveBtn"; 1.1.x has a plain SAVE button.
+SAVE_BUTTON = '[data-cy="footerSaveBtn"]'
+# Progress on the update page: "Downloading...64%" on 1.1.x; later firmware
+# words it differently, so any label before a percentage counts.
+PROGRESS = re.compile(r"([A-Za-z][A-Za-z ]{1,30}?)\W{0,6}(\d{1,3})\s*%")
 RADIO_CHECKED_TEXT = "label.su-radio.is-checked .su-radio__label, label.radio-label.checked .text"
 
 
@@ -30,6 +36,16 @@ def load_password(path: Path) -> str:
 
 
 LABELS = ("MAC Address", "IP Address", "Default Gateway", "Firmware Version", "Hardware Version", "Latest Firmware Version")
+
+
+def parse_progress(text: str) -> str | None:
+    """The last "<label> NN%" on the update page, as "label NN%", or None."""
+    found = PROGRESS.findall(text)
+    if not found:
+        return None
+    label, pct = found[-1]
+    label = re.sub(r"\s+", " ", label).strip(" .")
+    return f"{label} {int(pct)}%" if label else f"{int(pct)}%"
 
 
 def parse_fields(text: str, labels: tuple[str, ...] = LABELS) -> dict[str, str]:
@@ -113,21 +129,22 @@ class Panel:
         self.rebooting = True
         self._click("UPDATE")                # opens the confirmation
         self.page.locator(".su-modal:visible, .su-dialog:visible, .msg-wrap:visible").get_by_text("UPDATE", exact=True).last.click(timeout=8000)
-        last = ""
-        for _ in range(30):
-            self.page.wait_for_timeout(10000)
+        last, quiet = "", 0
+        for _ in range(60):
+            self.page.wait_for_timeout(5000)
             try:
-                found = re.findall(r"(Downloading|Upgrading|Rebooting)\D{0,5}(\d+)\s*%", self._text())
+                found = parse_progress(self._text())
             except Exception:
-                break
-            if not found:
-                if last.startswith("Rebooting"):
+                break                        # the AP went down under the page
+            if found is None:
+                quiet += 1
+                if last and quiet >= 6:      # 30 s with no progress after some: rebooting
                     break
                 continue
-            now = f"{found[-1][0]} {found[-1][1]}%"
-            if now != last:
-                progress(now)
-                last = now
+            quiet = 0
+            if found != last:
+                progress(found)
+                last = found
 
     def lan(self) -> dict[str, str]:
         self._click("Internet")
@@ -154,5 +171,17 @@ class Panel:
         self._open_dhcp()
         self.page.locator(RADIO).filter(has=self.page.get_by_text(mode.capitalize(), exact=True)).first.click(timeout=8000)
         self.page.wait_for_timeout(1000)
-        self._click("SAVE", settle=8000)
+        save = self.page.locator(SAVE_BUTTON).locator("visible=true")
+        if save.count():
+            save.first.click(timeout=8000)
+            self.page.wait_for_timeout(8000)
+        else:
+            self._click("SAVE", settle=8000)
+        # Some firmware asks before applying a LAN change.
+        for text in ("OK", "CONFIRM", "YES", "SAVE"):
+            dialog = self.page.locator(".su-modal:visible, .su-dialog:visible, .msg-wrap:visible").get_by_text(text, exact=True)
+            if dialog.count():
+                dialog.last.click(timeout=5000)
+                self.page.wait_for_timeout(5000)
+                break
         return self.dhcp()["mode"]

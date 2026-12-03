@@ -1,7 +1,7 @@
 import pytest
 
 from apctl.errors import ApctlError
-from apctl.panel import load_password, parse_fields
+from apctl.panel import load_password, parse_fields, parse_progress
 
 
 def test_parse_fields_pairs_label_with_next_line():
@@ -35,3 +35,15 @@ def test_load_password_refuses(tmp_path, body):
 def test_load_password_missing_file(tmp_path):
     with pytest.raises(ApctlError):
         load_password(tmp_path / "nope.yaml")
+
+
+@pytest.mark.parametrize("text, want", [
+    ("SUPPORT\nDownloading...64%\nTo avoid any damage", "Downloading 64%"),
+    ("Rebooting...0%", "Rebooting 0%"),
+    ("Upgrading firmware 37 %\n", "Upgrading firmware 37%"),
+    ("Downloading...100%\nUpgrading...12%", "Upgrading 12%"),
+    ("Please wait\n88%", "Please wait 88%"),
+    ("Firmware Version\n1.5.6 Build 20260623", None),
+])
+def test_parse_progress(text, want):
+    assert parse_progress(text) == want
