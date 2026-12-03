@@ -194,6 +194,15 @@ repos:
         entry: scripts/mirror-family-list.sh
         pass_filenames: false
         files: ^cluster/(oauth2-proxy/emails-family|gramps/new-user-emails)\.secret\.yaml$
+      # The friends tier's allowlist (Ombi only) is the family list plus
+      # friends.secret.conf, generated so an address is typed once. Same
+      # formatter behaviour as mirror-family-list.
+      - id: build-friends-list
+        name: build the friends-tier allowlist (family + friends)
+        language: system
+        entry: scripts/build-friends-list.sh
+        pass_filenames: false
+        files: ^cluster/oauth2-proxy/(emails-family\.secret\.yaml|friends\.secret\.conf|emails-friends\.secret\.yaml)$
       # Home Assistant config revision. A hash of packages/, dashboards/ and
       # themes/ written into packages/config_revision.yaml as a sensor; the
       # ha-reload PostSync hook reloads HA until the sensor matches, so every

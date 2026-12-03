@@ -1,0 +1,14 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: oauth2-proxy-friends-emails
+  namespace: oauth2-proxy
+spec:
+  encryptedData:
+    emails: AgBdkIjaTjngrX7GGjWNBV6ykVNqI2An+8myc8sk0RKqLTDEfmhOCtZ9oa5lRRZauqkYa4ODdI8Mef0/E/Bg5kP7T668KmU9e9e00c7/dChJTnr/Z0X3oYHZlO+q1rF9i3z6AUuIF6hKf1h9MQEwURN7wvP7Npiewa3WouK32YBNstrYdGTNTzVSE/K+F2wx/NdE7s0WD7n9/Vj11CkJzhlr7gHnliOlUiMu7WFqW3sd2GxfG00zgXch+P/V8FEXsp1uL5nI35Xx328ASBPxVYDT5cYOL7D5c/fGdwNUwducZmlc3FufEsncov1hywkN0eSliA2uo6p57Qjp7FBicLXW+GNU0yDLCDRnJwixs9nRToJmNtPaYUICLfukqkMQ1lkbBcZkd1pO/E3cFi782/yX/QRirUbQWStk/uEBAM0J2C5P2BsAbGlK1HEPvCbp/p2jkPrkunmicePVw/PrppF+pKpCJzQubyOyZnNaFsQ/AyVs78zTaTBK+bUcGG5lyOoLrjxSq9tcm/1AXTxzbGgrdsflDZMFwWwzMIEPp4qcYNRs0pULvPKjwz1aa2nF2pMyuvxdd+DuFdTzVMlu+X33fJFEthZFuQffWof6wAofSmwZ9iCYqgPLytQ95dthoCFI4rUQfjuGWe/Rq92W/tAgivEnpF6VH3eUP8WvC8SyF0hoYvDymzzkwvK74xSIM+j/XFiQfMt2B8yOAMObM6zJ7sg6ol3X5RlcXHTulZISDQCCXx40zXzA2p8kF2aChNgVhfuY5d9yvhBn2WB24RdqMwltH6ohcpsNlDlefaUrZSOE/mdt21za+GkoFLqosBJQH2GWI2LHWZjFE+N1TUNRBK40JbNfC3obZykUgJimMwBBrEHaXlFp5jh2tQjgGJ5Dr/W1
+  template:
+    metadata:
+      name: oauth2-proxy-friends-emails
+      namespace: oauth2-proxy
+    type: Opaque

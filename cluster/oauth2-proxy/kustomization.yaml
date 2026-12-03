@@ -7,14 +7,16 @@ resources:
   - google-oauth.yaml
   - emails-admin.yaml
   - emails-family.yaml
+  - emails-friends.yaml
   - admin.yaml
   - family.yaml
   - family-rs.yaml
+  - friends.yaml
   - middlewares.yaml
   - mcp-jwt-auth.yaml
   - servicemonitors.yaml
 # The error page every tier serves (templates/error.html). Hashed name: editing
-# the page renames the ConfigMap, which rolls all three Deployments — oauth2-proxy
+# the page renames the ConfigMap, which rolls every tier's Deployment — oauth2-proxy
 # reads templates only at startup.
 configMapGenerator:
   - name: oauth2-proxy-templates
