@@ -58,6 +58,8 @@ Auto-created users get `UserManagementSettings.DefaultRoles`:
 That last row *is* the approval gate. Everything else is the cap:
 
 - **Standard movies** → Radarr on `HD-1080p`.
+- **Anime** → Sonarr on `Anime-1080p`, the profile Recyclarr keeps for it and the
+  one Sonarr's own anime series use (2026-12-03; it had been `HD-1080p`).
 - **TV** → Sonarr on `HD-1080p`. Note Ombi has no `Request4KTv` role at all, so
   TV has no 4K tier and no per-request approval path short of removing
   `AutoApproveTv`.

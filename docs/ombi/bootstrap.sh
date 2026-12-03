@@ -37,6 +37,9 @@ LOCAL_PORT="${LOCAL_PORT:-13579}"
 PROFILE_MOVIE="${PROFILE_MOVIE:-HD-1080p}"
 PROFILE_MOVIE_4K="${PROFILE_MOVIE_4K:-Ultra-HD}"
 PROFILE_TV="${PROFILE_TV:-HD-1080p}"
+# Anime goes to the profile Recyclarr keeps for it (mega-media-release.yaml), the
+# one Sonarr's own anime series are on. Ombi decides "anime" from the TMDB keyword.
+PROFILE_TV_ANIME="${PROFILE_TV_ANIME:-Anime-1080p}"
 PROFILE_MUSIC="${PROFILE_MUSIC:-Standard}"
 
 # Music requests OFF by default. Lidarr keeps running for Chris's own use — this
@@ -204,6 +207,8 @@ RADARR_QP=$(profile_id radarr 7878 v3 "$PROFILE_MOVIE")
 SONARR_QP=$(profile_id sonarr 8989 v3 "$PROFILE_TV")
 [ -n "$RADARR_QP" ] || { echo "Radarr has no profile named '$PROFILE_MOVIE'. Have: $(profile_names radarr 7878 v3)" >&2; exit 1; }
 [ -n "$SONARR_QP" ] || { echo "Sonarr has no profile named '$PROFILE_TV'. Have: $(profile_names sonarr 8989 v3)" >&2; exit 1; }
+SONARR_ANIME_QP=$(profile_id sonarr 8989 v3 "$PROFILE_TV_ANIME")
+[ -n "$SONARR_ANIME_QP" ] || { echo "Sonarr has no profile named '$PROFILE_TV_ANIME'. Have: $(profile_names sonarr 8989 v3)" >&2; exit 1; }
 
 # Radarr wants the root folder as a PATH; Sonarr wants its ID. Getting these
 # the wrong way round fails at request time, not here.
@@ -211,6 +216,7 @@ RADARR_ROOT=$(arr radarr 7878 v3 rootfolder | jq -r '.[0].path')
 SONARR_ROOT_ID=$(arr sonarr 8989 v3 rootfolder | jq -r '.[0].id')
 note "movies -> $PROFILE_MOVIE (qp $RADARR_QP) into $RADARR_ROOT"
 note "tv     -> $PROFILE_TV (qp $SONARR_QP) into root id $SONARR_ROOT_ID"
+note "anime  -> $PROFILE_TV_ANIME (qp $SONARR_ANIME_QP) into root id $SONARR_ROOT_ID"
 if [ "$ENABLE_MUSIC" = "true" ]; then
   LIDARR_QP=$(profile_id lidarr 8686 v1 "$PROFILE_MUSIC")
   [ -n "$LIDARR_QP" ] || { echo "Lidarr has no profile named '$PROFILE_MUSIC'. Have: $(profile_names lidarr 8686 v1)" >&2; exit 1; }
@@ -286,11 +292,11 @@ jq -n --arg qp "$RADARR_QP" --arg qp4k "$RADARR_4K_QP" --arg root "$RADARR_ROOT"
 note "radarr + radarr4K saved"
 
 # Sonarr: rootPath is an ID, not a path (TvSender does int.Parse on it).
-jq -n --arg qp "$SONARR_QP" --arg root "$SONARR_ROOT_ID" --arg key "$SONARR_KEY" '
+jq -n --arg qp "$SONARR_QP" --arg qpa "$SONARR_ANIME_QP" --arg root "$SONARR_ROOT_ID" --arg key "$SONARR_KEY" '
   { enabled: true, apiKey: $key,
     ip: "mm-sonarr.media.svc.cluster.local", port: 8989, ssl: false, subDir: null,
     qualityProfile: $qp, rootPath: $root, seasonFolders: true,
-    qualityProfileAnime: $qp, rootPathAnime: $root,
+    qualityProfileAnime: $qpa, rootPathAnime: $root,
     addOnly: false, scanForAvailability: true, prioritizeArrAvailability: false,
     sendUserTags: true, languageProfile: 1, languageProfileAnime: 1 }' \
   | opost v1/Settings/sonarr >/dev/null
