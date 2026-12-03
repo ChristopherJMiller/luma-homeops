@@ -238,10 +238,19 @@ What happened at the rack, in order:
 5. Six Spilo pods were stuck on `data directory has invalid permissions` after
    the API outage and were deleted, which is the fix in `docs/node-rebuild.md`.
 
-Still open when this was written:
+Closed on 2026-12-03, once the backfill finished and all 145 placement groups
+were clean:
 
-- Ceph is backfilling 59 HDD placement groups onto top; expect a day or more.
-- Restore steps 4 to 6 above (the paused Applications and lowered requests)
-  wait for Ceph to be clean.
+- Two Spilo replicas (`acid-gramps-1`, `acid-chrismillerxyz-1`) never caught up
+  after 18 days away and were rebuilt with `patronictl reinit`.
+- Restore steps 4 to 6 above: Prometheus requests 4Gi again and moved to top,
+  Grafana and Trivy run, and the media Application reconciles with SABnzbd at
+  1Gi and Radarr at 300Mi. All eight media Deployments came back Ready.
+- The two outage silences (mon PDB, top's `CephOSDDown`) were expired.
+
+Still open:
+
 - Static addresses on the nodes, so no DHCP server can move them again.
 - A replacement SFP+ module for port 27. Do not reinsert the failed one.
+- Middle sits at 96% of its memory requests (top 78%, bottom 92%). The media
+  pods restart onto middle, so `NodeMemoryRequestsHigh` keeps firing there.
