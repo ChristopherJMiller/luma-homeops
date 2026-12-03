@@ -70,7 +70,7 @@ spec:
           # Below v0.5.0, the ledger downgrade comes first (docs/ci.md, Rollback, Below v0.5.0). A new
           # image never deploys itself: .renovaterc.json never automerges this image, so its PR is the
           # alarm. Re-pin by hand after review, with the test's RELEASE_IMAGE.
-          image: git.realliance.net/realliance-ops/ci-dispatch:sha-7a47adf@sha256:91b11f2a445046c1dc15773aada618905740edbab2194b069c05e705b7be7bfd
+          image: git.realliance.net/realliance-ops/ci-dispatch:sha-d6ee840@sha256:bd4cc2b8704246db6f0bba27be5ca6bb7ddab4fcfba40aaaf5c48de770b9bce5
           args:
             - --config=/etc/ci-dispatch/config/config.yaml
           env:

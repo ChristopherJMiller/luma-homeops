@@ -513,7 +513,7 @@ weekdays).
 | `CIDispatchLocked` | Azure answered with the sweeper's lock, for 2 min. A deny that refuses only PUTs, while reads still work, fires it too | After a trip |
 | `CISweeperStale`, `reason: stale` | The sweeper has no finished run in 30 min | Its runs (After a trip, step 1). With the sweeper turned off or hung, only the budget bounds Azure compute: pause `small` and `medium` until it runs again |
 | `CISweeperStale`, `reason: absent` | No sweeper timestamp for 30 min: the watcher can't read the run history, or the dispatcher isn't running | `CIDispatchStale` covers a missing dispatcher. Expect it during a break-glass longer than 30 min, or a node loss: silence it then |
-| `CIDispatchDrift` | The ledger and Azure differ by over 10 % for a closed day or period | The month-end drift check. The gauge holds the ratio, so the alert repeats every 30 min until the next one: silence it once read |
+| `CIDispatchDrift` | The ledger's compute and Azure's differ by over 10 % for a closed day or period | The month-end drift check. The gauge holds the ratio, so the alert repeats every 30 min until the next one: silence it once read |
 | `CIDispatchPaidNotReady` | A paid class in `dry-run` or `on` not ready for 30 min (the `class` label), a deny that refuses only PUTs included | The log's `"api":"azure"` and `"api":"prices"` lines, `ci_dispatch_azure_locked`, `ci_dispatch_price_age_seconds`, `ci_dispatch_sweeper_last_run_timestamp` (the last succeeded run). One group whose egress reads keep failing holds every paid class (Paid classes, the Ready check). In `dry-run` it's a rollback trigger |
 | `CIDispatchJobWaiting` | A class has waited over 30 min for `launch-failing`, `backoff` or `not-ready` and launched nothing in that time. It reads the maximum over 15 min, so a probe tick doesn't reset it. A queue behind owner or class limits doesn't count: `ci_dispatch_oldest_waiting_seconds{class,reason}` | Read that metric by `reason`. `not-ready` with `ci_dispatch_azure_unavailable` at 1 is an Azure outage the breaker is riding out: wait, and watch `ci_dispatch_azure_breaker_transitions_total`. `launch-failing`: fix the cause and release it (Releasing a held job) |
 | `CIDispatchEgressCapHit` | The dispatcher deleted a group at the 10 GB egress cap in the last hour | The `reaped` line's `key` names the job. The owner paid the bytes; ask whether the job meant to send them |
@@ -917,11 +917,26 @@ timings, its group body and its cost, about $0.61.
 
 ## The month-end drift check
 
-The watcher compares the ledger's paid charges with Cost Management's for the CI group: each day
-from 06:00 UTC for the day before yesterday, once Azure's figure for it reaches $0.50, and from the
-third day of each month for the whole month before, once per process, with no floor. On the third,
-read `ci_dispatch_drift_ratio{window="period"}`: under 0.10 meets the spec. Over 0.10 fires
-`CIDispatchDrift`. Then:
+The watcher compares the ledger's paid **compute** with Cost Management's Container Instances cost
+for the CI group: each day from 06:00 UTC for the day before yesterday, once Azure's figure for it
+reaches $0.50, and from the third day of each month for the whole month before, once per process,
+with no floor. On the third, read `ci_dispatch_drift_ratio{window="period"}`: under 0.10 meets the
+spec. Over 0.10 fires `CIDispatchDrift`, and so does a month with $0.50 or more of ledger compute and
+none from Azure (missing data, or a meter filter that matches nothing).
+
+**Egress is on neither side** (ci-dispatch v0.5.2, 2026-12-03). Owners are still charged $0.087 a GB, which
+ignores Azure's free 100 GB a month on purpose so the cap stays safe, so it can never match what
+Azure bills: in November 2026 it was $3.29 of a 23.7% drift against $0 of bandwidth billed across
+the whole subscription. The ledger's side is `DayCompute` (each charge minus its egress), and the
+cost query asks only for the `Container Instances` meter category, the one filter the guard admits.
+On its first Step each process rewrites the held day rows an older build wrote (ledger side exactly
+the day's compute plus its egress) as compute, logging `drift recomputed`; a row that no longer adds
+up is logged as `drift row left as stored` with its gap. Against the 2026-12-03 ledger that took
+November to 5.2%.
+
+What remains on ordinary days is about 6%, ledger over Azure: the ledger charges from the group's
+creation, and Azure does not bill the 30-60 s before the job starts (6.3% of November's compute).
+Then:
 
 1. Read the ledger's daily rows from last night's snapshot, on the laptop, with the restic
    environment of `docs/backups.md` (Inspect / restore a file):
@@ -935,11 +950,11 @@ read `ci_dispatch_drift_ratio{window="period"}`: under 0.10 meets the spec. Over
 
 2. Compare them with the portal's Cost analysis for `rg-realliance-ci`, by day, and find the day that
    moved.
-3. The likely causes: rounding; the tail from a group's stop, where the ledger stops charging, to its
-   delete, where Azure stops billing; a launch undone after its PUT; egress, which reads high on
-   sustained traffic and low on a short burst, ignores the free tier, and misses the last 2 min or
-   so before a delete; and groups no launch owns, such as a drill's. Fix the cause, and check again
-   next month.
+3. The likely causes: rounding; the start-up time above; the tail from a group's stop, where the
+   ledger stops charging, to its delete, where Azure stops billing; a launch undone after its PUT;
+   groups no launch owns, such as a drill's; and Azure's own data. On 2026-11-22, 12 groups the ledger
+   ran and charged ($0.62) have no usage row in Cost Management at all, in any resource group. Fix the
+   cause, and check again next month.
 
 ## Releasing a dispatcher
 

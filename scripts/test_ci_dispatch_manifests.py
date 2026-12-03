@@ -78,8 +78,8 @@ V020_IMAGE = (
 PENDING_IMAGE = f"{IMAGE}:sha-PENDING@sha256:{'0' * 64}"
 RELEASE_PENDING = REPO / "cluster/ci-dispatch/dispatcher/.release-pending"
 RELEASE_IMAGE = (
-    "git.realliance.net/realliance-ops/ci-dispatch:sha-7a47adf"
-    "@sha256:91b11f2a445046c1dc15773aada618905740edbab2194b069c05e705b7be7bfd"
+    "git.realliance.net/realliance-ops/ci-dispatch:sha-d6ee840"
+    "@sha256:bd4cc2b8704246db6f0bba27be5ca6bb7ddab4fcfba40aaaf5c48de770b9bce5"
 )
 # ci-dispatch v0.1.0's shutdown (internal/loop, cmd/ci-dispatch): the step in flight, then the servers.
 SHUTDOWN_GRACE_SECONDS = 20
