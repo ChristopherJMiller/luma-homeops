@@ -295,6 +295,14 @@ password form you need to get at Ombi with no `X-Auth-Request-Email` header —
   `POST /api/v1/Request/movie/approve`. That is real surface area for a two-person
   approval flow. Revisit only if Chris asks.
 - **A 4K library separate from the 1080p one** (see Day 2 above).
+- **The phone app.** **Decided against, 2026-12-03**: Ombi stays wholly behind the
+  gate and the website is the way in. The app cannot complete the sign-in
+  redirect, and Ombi has no OIDC. Making it work means ungating `/api/*`, and
+  Ombi's header sign-in (`/api/v1/token/header_auth`) trusts any caller's header
+  with no trusted-proxy check, so an ungated `/api` that still passes
+  `X-Auth-Request-Email` lets anyone mint a token for any user, the admin
+  included. A safe version needs two routes (that one endpoint still gated, the
+  header stripped on the rest) and leaves Ombi's own auth as the only barrier.
 - **Metrics.** Ombi exposes no Prometheus endpoint, so there is no ServiceMonitor.
   `/health` exists and aggregates Plex + every *arr — useful for a blackbox probe,
   and the reason the pod's own probes hit `/` instead: a Radarr blip must not take
