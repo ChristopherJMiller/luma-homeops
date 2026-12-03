@@ -91,7 +91,7 @@ OMBI_APIKEY=$(sec api-keys ombi)
 [ "${#OMBI_APIKEY}" -ge 16 ] || { echo "api-keys/ombi looks wrong (${#OMBI_APIKEY} chars)" >&2; exit 1; }
 
 # --------------------------------------------------------- port-forward ------
-# Ombi's own host is behind the oauth2-proxy family gate, which would bounce
+# Ombi's own host is behind the oauth2-proxy friends gate, which would bounce
 # this script to a sign-in page. Talk to the Service directly instead.
 kubectl -n "$NS" port-forward "$OMBI_SVC" "$LOCAL_PORT:$OMBI_PORT" >/dev/null 2>&1 &
 PF_PID=$!
@@ -394,7 +394,7 @@ else
 fi
 
 # ======================================================= 8. header auth ======
-say "8. header auth (the Dex family tier handoff)"
+say "8. header auth (the Dex friends tier handoff)"
 oget v1/Settings/authentication \
   | jq '
       .enableHeaderAuth = true
@@ -406,7 +406,7 @@ oget v1/Settings/authentication \
       | .requireDigit = false | .requireLowercase = false
       | .requireUppercase = false | .requireNonAlphanumeric = false' \
   | opost v1/Settings/authentication >/dev/null
-note "Ombi now trusts X-Auth-Request-Email from oauth2-proxy-family"
+note "Ombi now trusts X-Auth-Request-Email from oauth2-proxy-friends"
 
 say "done"
 cat <<EOF

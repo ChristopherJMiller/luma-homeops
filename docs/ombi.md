@@ -15,13 +15,14 @@ from this repo (`cluster/media/ombi-*`, `docs/ombi/bootstrap.sh`).
 
 **Ombi has no OIDC client.** Its only authentication modes are local accounts,
 Plex OAuth, and *header SSO*. So Ombi is not registered with Dex the way Immich
-is; instead the family tier authenticates at the edge and hands Ombi an
+is; instead the friends tier (family plus a short friends list, `docs/auth.md`)
+authenticates at the edge and hands Ombi an
 already-trusted identity in a header.
 
 ```
 family member ─▶ requests.chrismiller.xyz
-   └─▶ Traefik [oauth2-family-errors, oauth2-family-auth]
-         └─▶ oauth2-proxy-family ─▶ Dex ─┬─▶ Google
+   └─▶ Traefik [oauth2-friends-errors, oauth2-friends-auth]
+         └─▶ oauth2-proxy-friends ─▶ Dex ─┬─▶ Google
                                           └─▶ Microsoft
    ◀── back through Traefik carrying X-Auth-Request-Email ──┐
    └─▶ Ombi's login page POSTs /api/v1/token/header_auth ───┘

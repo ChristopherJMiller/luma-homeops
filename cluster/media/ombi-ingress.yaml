@@ -4,12 +4,13 @@
 # TWO Ingresses for one host, and the split is load-bearing. Read the second
 # one's comment before merging them back together.
 #
-# Document routes: gated by the FAMILY tier, not admin — the whole point is that
-# relatives reach it. The two middlewares must stay in this order: `errors` first
+# Document routes: gated by the FRIENDS tier (family plus the friends list, see
+# cluster/oauth2-proxy/friends.yaml), not family or admin — relatives and a few
+# friends reach it, and it is the only host a friend's address opens. The two middlewares must stay in this order: `errors` first
 # so it wraps `auth` and can turn oauth2-proxy's 401 into a redirect to the
 # sign-in page (see cluster/oauth2-proxy/middlewares.yaml).
 #
-# This is also the handoff for Ombi's login: oauth2-family-auth returns
+# This is also the handoff for Ombi's login: oauth2-friends-auth returns
 # X-Auth-Request-Email, and Ombi's header auth (EnableHeaderAuth, configured by
 # docs/ombi/bootstrap.sh) trusts that header to resolve or create the user. So
 # removing the auth middleware does not merely un-gate Ombi — it leaves Ombi
@@ -26,7 +27,7 @@ kind: Ingress
 metadata:
   name: ombi
   annotations:
-    traefik.ingress.kubernetes.io/router.middlewares: oauth2-proxy-oauth2-family-errors@kubernetescrd,oauth2-proxy-oauth2-family-auth@kubernetescrd
+    traefik.ingress.kubernetes.io/router.middlewares: oauth2-proxy-oauth2-friends-errors@kubernetescrd,oauth2-proxy-oauth2-friends-auth@kubernetescrd
 spec:
   ingressClassName: traefik
   rules:
@@ -70,7 +71,7 @@ kind: Ingress
 metadata:
   name: ombi-api
   annotations:
-    traefik.ingress.kubernetes.io/router.middlewares: oauth2-proxy-oauth2-family-auth@kubernetescrd
+    traefik.ingress.kubernetes.io/router.middlewares: oauth2-proxy-oauth2-friends-auth@kubernetescrd
     traefik.ingress.kubernetes.io/router.priority: "100"
 spec:
   ingressClassName: traefik
