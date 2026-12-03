@@ -4,11 +4,6 @@ kind: Application
 metadata:
   name: mega-media-release
   namespace: argo-cd
-  annotations:
-    # Temporary two-node operation while top has no network link. Keep the
-    # eight non-Plex Deployments scaled to zero without pruning their PVCs.
-    # Resume procedure: docs/incidents/2026-11-13-switch-outage.md.
-    argocd.argoproj.io/skip-reconcile: "true"
 spec:
   project: default
   source:
@@ -87,12 +82,9 @@ spec:
             mediaManagement:
               importExtraFiles: true
               extraFileExtensions: srt,ass,ssa,sub,idx
-            # Temporary two-node operation: 256Mi (30-day peak 233Mi) so manual
-            # movie grabs fit on middle. Restore 300Mi after top rejoins; see
-            # docs/incidents/2026-11-13-switch-outage.md.
             resources:
               requests:
-                memory: 256Mi
+                memory: 300Mi
               limits:
                 memory: 1Gi
           lidarr:
@@ -208,11 +200,8 @@ spec:
             # Decoupled request/limit for the same reason as Plex (see above):
             # SABnzbd idles ~80Mi and only grows toward its 1G article cache +
             # par2 repair under load. Request 1Gi to schedule, keep 2Gi ceiling.
-            # Temporary two-node operation: 256Mi (30-day peak 219Mi) so manual
-            # downloads fit on middle while acquisition stays paused. Restore
-            # 1Gi after top rejoins; see docs/incidents/2026-11-13-switch-outage.md.
             requests:
-              memory: 256Mi
+              memory: 1Gi
               cpu: 1
             limits:
               memory: 2Gi
