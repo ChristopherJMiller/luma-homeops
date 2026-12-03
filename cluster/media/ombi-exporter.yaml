@@ -1,0 +1,168 @@
+---
+# Ombi has no Prometheus endpoint, so json_exporter turns its request counts
+# (GET /api/v1/Request/count) into ombi_requests_{pending,approved,available,denied}.
+# The point is OmbiRequestPending below: a request waiting for Chris's approval
+# stays in Alertmanager until it is approved or denied, where Ombi's own Discord
+# message is sent once. Runbook: docs/ombi.md, "Pending requests".
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ombi-exporter
+  namespace: media
+data:
+  config.yml: |
+    modules:
+      ombi_requests:
+        http_client_config:
+          http_headers:
+            ApiKey:
+              files: [/secrets/ombi]
+        metrics:
+          - name: ombi_requests
+            type: object
+            help: Ombi requests by state
+            path: "{ $ }"
+            values:
+              pending: "{ .pending }"
+              approved: "{ .approved }"
+              available: "{ .available }"
+              denied: "{ .denied }"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ombi-exporter
+  namespace: media
+  labels:
+    app.kubernetes.io/name: ombi-exporter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ombi-exporter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ombi-exporter
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: json-exporter
+          image: quay.io/prometheuscommunity/json-exporter:v0.7.0@sha256:3a777171d39ad435cb39519e84e0a8b5c63c7e716cc06011f8140cfaabfc1baf
+          args:
+            - --config.file=/config/config.yml
+          ports:
+            - name: http
+              containerPort: 7979
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          resources:
+            requests:
+              cpu: 5m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+            - name: api-key
+              mountPath: /secrets
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: ombi-exporter
+        - name: api-key
+          secret:
+            secretName: api-keys
+            defaultMode: 0444
+            items:
+              - key: ombi
+                path: ombi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ombi-exporter
+  namespace: media
+  labels:
+    app.kubernetes.io/name: ombi-exporter
+spec:
+  selector:
+    app.kubernetes.io/name: ombi-exporter
+  ports:
+    - name: http
+      port: 7979
+      targetPort: http
+---
+# `release: prometheus` is required (see mega-media-servicemonitor.yaml).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: ombi-exporter
+  namespace: media
+  labels:
+    release: prometheus
+spec:
+  namespaceSelector:
+    matchNames:
+      - media
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ombi-exporter
+  endpoints:
+    - port: http
+      interval: 60s
+      path: /probe
+      params:
+        module: [ombi_requests]
+        target: ["http://mm-ombi.media.svc.cluster.local:3579/api/v1/Request/count"]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ombi-alerts
+  namespace: media
+  labels:
+    release: prometheus
+spec:
+  groups:
+    - name: ombi
+      interval: 60s
+      rules:
+        - alert: OmbiRequestPending
+          # Routed to Discord at any hour (alertmanager-config.secret.yaml): family
+          # asks on weekends, when ordinary warnings are held.
+          expr: ombi_requests_pending > 0
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $value }} Ombi request(s) waiting for approval"
+            description: >-
+              Approve or deny at https://requests.chrismiller.xyz/requests-list.
+              Requests are normally auto-approved, so this one was held on
+              purpose (someone's roles) or 4K requests are back on.
+        - alert: OmbiExporterDown
+          expr: up{job="ombi-exporter"} == 0 or absent(ombi_requests_pending)
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: Ombi request counts are not being scraped
+            description: >-
+              OmbiRequestPending cannot fire while this is: a pending request
+              would go unnoticed past Ombi's own one-off Discord message.

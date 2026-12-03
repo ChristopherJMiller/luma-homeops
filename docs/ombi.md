@@ -2,8 +2,8 @@
 
 `requests.chrismiller.xyz`. Family members search for a film or show, Ombi hands
 the request to Radarr/Sonarr/Lidarr on a quality profile *we* pick, so resolution
-is capped by configuration rather than by trust. Normal requests go through
-without anyone being asked; 4K movies wait for approval and ping Discord.
+is capped by configuration rather than by trust: 1080p only, with 4K requests
+switched off (2026-12-03). Requests go through without anyone being asked.
 
 Deployed by the mega-media chart (`ombi.enabled` in
 `cluster/applications/mega-media-release.yaml`); gated, sealed and configured
@@ -52,10 +52,9 @@ Auto-created users get `UserManagementSettings.DefaultRoles`:
 | `AutoApproveMovie` / `AutoApproveTv` | yes | standard requests need no nod |
 | `RequestMusic` / `AutoApproveMusic` | **no** | music is off — see below |
 | `ManageOwnRequests` | yes | can cancel their own |
-| `Request4KMovie` | **yes** | may ask for 4K |
-| `AutoApprove4KMovie` | **no** | …but cannot grant it to themselves |
+| `Request4KMovie` / `AutoApprove4KMovie` | **no** | 4K is off, see below |
 
-That last row *is* the approval gate. Everything else is the cap:
+The cap:
 
 - **Standard movies** → Radarr on `HD-1080p`.
 - **Anime** → Sonarr on `Anime-1080p`, the profile Recyclarr keeps for it and the
@@ -63,6 +62,10 @@ That last row *is* the approval gate. Everything else is the cap:
 - **TV** → Sonarr on `HD-1080p`. Note Ombi has no `Request4KTv` role at all, so
   TV has no 4K tier and no per-request approval path short of removing
   `AutoApproveTv`.
+- **4K is disabled** (`ENABLE_4K=false` in `bootstrap.sh`; Chris, 2026-12-03). Three
+  halves, like music: the `Movie4KRequests` feature (the toggle on movie pages),
+  Radarr's 4K half in Ombi, and the `Request4KMovie` role. `ENABLE_4K=true`
+  restores all three, with 4K waiting for approval. What that did:
 - **Approved 4K movies** → Radarr on `Ultra-HD`, which `bootstrap.sh` creates if
   absent. That profile deliberately **excludes Remux-2160p** and cuts off at
   `WEBDL-2160p`: a 4K remux is 50-90 GB, and sustained writes past ~25 GiB are
@@ -188,6 +191,22 @@ If the noise grates — and sharing the alerts channel makes that likelier — t
 one-line fix is dropping `AutoApproveMovie` from `defaultRoles` in
 `bootstrap.sh`: then every movie needs a nod and every ping is actionable, at the
 cost of friction for the family.
+## Pending requests
+
+With 4K off nothing normally waits: every request is auto-approved. A request can
+still end up pending if someone's roles are changed by hand, or if 4K comes back.
+Then **`OmbiRequestPending`** fires in Alertmanager, posts to Discord at any hour
+and repeats every 4 hours until the request is approved or denied. Ombi's own
+Discord message is sent once and is easy to miss; this one stays. Approve at
+`requests.chrismiller.xyz/requests-list`.
+
+Ombi exposes no metrics, so `cluster/media/ombi-exporter.yaml` runs json_exporter
+against `GET /api/v1/Request/count` and publishes
+`ombi_requests_{pending,approved,available,denied}`. `OmbiExporterDown` fires if
+that scrape stops. The any-hour route is in
+`cluster/prometheus-stack/alertmanager-config.secret.yaml`. The alert has not been
+seen firing on a real pending request.
+
 ## Running the bootstrap
 
 ```sh

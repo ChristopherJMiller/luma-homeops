@@ -36,6 +36,11 @@ LOCAL_PORT="${LOCAL_PORT:-13579}"
 # between instances and a wrong one silently caps quality at the wrong place.
 PROFILE_MOVIE="${PROFILE_MOVIE:-HD-1080p}"
 PROFILE_MOVIE_4K="${PROFILE_MOVIE_4K:-Ultra-HD}"
+# 4K requests are OFF (Chris, 2026-12-03): Ombi is 1080p only. Three halves, like
+# music: the Movie4KRequests feature (the toggle on movie pages), Radarr's 4K
+# half, and the Request4KMovie role. ENABLE_4K=true restores all three, with 4K
+# waiting for approval as before.
+ENABLE_4K="${ENABLE_4K:-false}"
 PROFILE_TV="${PROFILE_TV:-HD-1080p}"
 # Anime goes to the profile Recyclarr keeps for it (mega-media-release.yaml), the
 # one Sonarr's own anime series are on. Ombi decides "anime" from the TMDB keyword.
@@ -229,7 +234,10 @@ fi
 
 # ---- 4K profile in Radarr, created only if absent -------------------------
 RADARR_4K_QP=$(profile_id radarr 7878 v3 "$PROFILE_MOVIE_4K")
-if [ -z "$RADARR_4K_QP" ]; then
+if [ "$ENABLE_4K" != "true" ]; then
+  # Disabled: point the unused 4K half at whatever exists and create nothing.
+  RADARR_4K_QP="${RADARR_4K_QP:-$RADARR_QP}"
+elif [ -z "$RADARR_4K_QP" ]; then
   say "   Radarr has no '$PROFILE_MOVIE_4K' profile — CREATING one"
   note "the 4K approval gate needs somewhere to send an approved 4K request."
   note "delete it from Radarr > Settings > Profiles if you'd rather shape it yourself."
@@ -277,19 +285,20 @@ RADARR_KEY=$(sec api-keys radarr)
 SONARR_KEY=$(sec api-keys sonarr)
 LIDARR_KEY=$(sec api-keys lidarr)
 
-jq -n --arg qp "$RADARR_QP" --arg qp4k "$RADARR_4K_QP" --arg root "$RADARR_ROOT" --arg key "$RADARR_KEY" '
+jq -n --arg qp "$RADARR_QP" --arg qp4k "$RADARR_4K_QP" --arg root "$RADARR_ROOT" --arg key "$RADARR_KEY" \
+   --argjson fourk "$( [ "$ENABLE_4K" = "true" ] && echo true || echo false )" '
   { radarr: { enabled: true, apiKey: $key,
               ip: "mm-radarr.media.svc.cluster.local", port: 7878, ssl: false, subDir: null,
               defaultQualityProfile: $qp, defaultRootPath: $root,
               minimumAvailability: "Released", addOnly: false,
               scanForAvailability: true, prioritizeArrAvailability: false, sendUserTags: true },
-    radarr4K: { enabled: true, apiKey: $key,
+    radarr4K: { enabled: $fourk, apiKey: $key,
               ip: "mm-radarr.media.svc.cluster.local", port: 7878, ssl: false, subDir: null,
               defaultQualityProfile: $qp4k, defaultRootPath: $root,
               minimumAvailability: "Released", addOnly: false,
               scanForAvailability: true, prioritizeArrAvailability: false, sendUserTags: true } }' \
   | opost v1/Settings/radarr >/dev/null
-note "radarr + radarr4K saved"
+note "radarr saved; radarr4K enabled=$ENABLE_4K"
 
 # Sonarr: rootPath is an ID, not a path (TvSender does int.Parse on it).
 jq -n --arg qp "$SONARR_QP" --arg qpa "$SONARR_ANIME_QP" --arg root "$SONARR_ROOT_ID" --arg key "$SONARR_KEY" '
@@ -312,10 +321,13 @@ note "lidarr saved (enabled=$ENABLE_MUSIC)"
 
 # ======================================================= 5. 4K feature =======
 say "5. 4K movie requests"
-jq -n '{name:"Movie4KRequests", enabled:true}' \
+FEATURE_VERB=$( [ "$ENABLE_4K" = "true" ] && echo enable || echo disable )
+jq -n --argjson on "$( [ "$ENABLE_4K" = "true" ] && echo true || echo false )" '{name:"Movie4KRequests", enabled:$on}' \
   | curl -sS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-      -X POST "$API/v2/Features/enable" -d @- >/dev/null
-note "Movie4KRequests enabled — the 4K toggle now shows on movie pages"
+      -X POST "$API/v2/Features/$FEATURE_VERB" -d @- >/dev/null
+[ "$(oget v2/Features | jq -r '.[] | select(.name == "Movie4KRequests") | .enabled')" = "$( [ "$ENABLE_4K" = "true" ] && echo true || echo false )" ] \
+  || { echo "Movie4KRequests did not take: $(oget v2/Features | jq -c .)" >&2; exit 1; }
+note "Movie4KRequests ${FEATURE_VERB}d — the 4K toggle on movie pages follows it"
 
 # ===================================================== 6. default roles =====
 say "6. default roles for auto-created users"
@@ -323,9 +335,11 @@ say "6. default roles for auto-created users"
 # members may ASK for 4K, and only Chris can say yes. Standard requests are
 # auto-approved and capped at 1080p by the profiles set in step 4.
 oget v1/Settings/UserManagement \
-  | jq --argjson music "$( [ "$ENABLE_MUSIC" = "true" ] && echo true || echo false )" '
+  | jq --argjson music "$( [ "$ENABLE_MUSIC" = "true" ] && echo true || echo false )" \
+       --argjson fourk "$( [ "$ENABLE_4K" = "true" ] && echo true || echo false )" '
       .defaultRoles = (["RequestMovie","RequestTv","ManageOwnRequests",
-                        "AutoApproveMovie","AutoApproveTv","Request4KMovie"]
+                        "AutoApproveMovie","AutoApproveTv"]
+                       + (if $fourk then ["Request4KMovie"] else [] end)
                        + (if $music then ["RequestMusic","AutoApproveMusic"] else [] end))
       | .importPlexUsers = false
       | .importPlexAdmin = false
@@ -334,7 +348,7 @@ oget v1/Settings/UserManagement \
       | .musicRequestLimit = 20   | .musicRequestLimitType = 1
       | .defaultStreamingCountry = "US"' \
   | opost v1/Settings/UserManagement >/dev/null
-note "auto-approve for standard requests; 4K movies require approval"
+note "auto-approve for standard requests; 4K requests: $ENABLE_4K"
 note "weekly limits: 10 movies / 50 episodes / 20 albums per person"
 
 # ========================================================== 7. Discord =======
