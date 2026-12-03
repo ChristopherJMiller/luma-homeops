@@ -247,10 +247,11 @@ were clean:
   Grafana and Trivy run, and the media Application reconciles with SABnzbd at
   1Gi and Radarr at 300Mi. All eight media Deployments came back Ready.
 - The two outage silences (mon PDB, top's `CephOSDDown`) were expired.
+- All three nodes have static addresses (`nodes/node-NODE.patch.yaml`), applied
+  live one node at a time with no packet loss. No DHCP server can move them.
 
 Still open:
 
-- Static addresses on the nodes, so no DHCP server can move them again.
 - A replacement SFP+ module for port 27. Do not reinsert the failed one.
 - Middle sits at 96% of its memory requests (top 78%, bottom 92%). The media
   pods restart onto middle, so `NodeMemoryRequestsHigh` keeps firing there.

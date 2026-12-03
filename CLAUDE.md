@@ -12,7 +12,7 @@ When this guide and a tool/agent default conflict, **this guide wins**.
 |-------|-------|-------|
 | Router | VyOS 1.5-rolling, `192.168.0.1` | SSH `chris@192.168.0.1`, `~/.ssh/id_ed25519` (must be in agent — `ssh-add` if needed). Op-mode commands need `/opt/vyatta/bin/vyatta-op-cmd-wrapper`. Config-as-code in `router/ansible/`. |
 | Control-plane VIP | `192.168.0.5:6443` | Talos KubePrism + shared VIP across all 3 nodes |
-| Nodes | `top` .240, `middle` .241, `bottom` .242 | All control-plane, all schedulable. Talos v1.10.9, k8s v1.33.13. |
+| Nodes | `top` .240, `middle` .241, `bottom` .242 | All control-plane, all schedulable. Talos v1.10.9, k8s v1.33.13. Static addresses pinned by MAC in `nodes/node-NODE.patch.yaml`; no DHCP on the nodes (2026-12-03). |
 | Ingress | Traefik v3 at `192.168.0.7` | Default IngressClass. MetalLB pool `default` is `192.168.0.6-.8` (`.6` Forgejo SSH, `.8` mosquitto). One wildcard LE cert (`traefik/wildcard-tls`) is the default TLSStore — Ingresses carry no `spec.tls`. |
 | LAN-internal LB | `192.168.0.230-.239` | MetalLB pool `lan-internal` (autoAssign=false). For cluster services exposed to LAN but not WAN — currently CephNFS at `.230`. |
 | Core switch | TRENDnet TEG-30284, mgmt `192.168.99.2` | Every wired device's switch. VLANs/ports are code: `switch/teg-30284.yaml` + **`swctl`** (`tools/swctl`, in `nix develop`: status/plan/apply/save; apply arms a router dead-man). Managed **only via the router**: eth3 `SWITCH-OOB` ↔ port 2 (VLAN 99 only), forward-isolated. CLI sessions must end with `logout` (slot leak); never `reset`/`reboot`. Runbook: `switch/README.md`. |

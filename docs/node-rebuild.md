@@ -18,10 +18,17 @@ Tools: `bmcctl` (tools/bmcctl/README.md), `talosctl`, `kubectl`, and `ceph` via
 Facts this relies on, checked 2026-10-27:
 
 - **One base machine config serves all three nodes.** Apply
-  `nodes/hostname-NODE.patch.yaml` with `nodes/controlplane.yaml` for the selected
-  node. The hostname must be explicit: during the 2026-11-13 switch interruption,
-  DHCP-derived names fell back to generated names and kubelet registered duplicate
-  nodes with different pod CIDRs. Restoring DHCP did not restore the original names.
+  `nodes/node-NODE.patch.yaml` with `nodes/controlplane.yaml` for the selected
+  node. The patch holds the node's hostname, its static address pinned by MAC to
+  the cabled port, the VIP, and `ignore` for the unused port; the base config has
+  no interfaces. Nothing on a node uses DHCP (2026-12-03). Twice a DHCP answer
+  moved nodes: on 2026-11-13 DHCP-derived names fell back to generated names and
+  kubelet registered duplicate nodes, and on 2026-12-01 the Wi-Fi access point
+  answered first and gave middle and bottom wrong addresses and a wrong gateway.
+  A replaced board or NIC means new MACs in the patch. The router's DHCP
+  reservations stay, for the maintenance-mode boot before `apply-config`.
+  To change a running node's network, replace `/machine/network` with
+  `talosctl patch mc --mode=no-reboot` (a JSON patch); it applies live.
   `install.disk: /dev/nvme0n1` is the only M.2 slot and cannot match a Ceph disk.
 - **The kubelet caps every pod at 4096 tasks** (2026-11-05, `machine.kubelet.extraConfig.podPidsLimit`),
   so one runaway pod cannot fork-bomb a node and starve etcd. The peak seen was 210 (Plex).
@@ -102,7 +109,7 @@ $T110 -n IP -e IP get disks --insecure                 # maintenance mode: new N
 talosctl -n PEER -e PEER etcd remove-member MEMBER_ID  # PEER = a healthy node
 # Set NODE to top, middle, or bottom, matching IP before applying.
 $T110 apply-config --insecure -n IP -e IP --file nodes/controlplane.yaml \
-  --config-patch @nodes/hostname-${NODE}.patch.yaml
+  --config-patch @nodes/node-${NODE}.patch.yaml
 bmcctl eject NODE                                      # the ISO runs from RAM; the override was one-shot
 ```
 
