@@ -9,7 +9,6 @@ resources:
   - emails-family.yaml
   - emails-friends.yaml
   - admin.yaml
-  - family.yaml
   - family-rs.yaml
   - friends.yaml
   - middlewares.yaml
