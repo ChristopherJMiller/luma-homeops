@@ -180,8 +180,13 @@ it just goes unnamed.
 
 Dex's chooser ("Sign in … Continue with Google / Microsoft") and every other
 Dex page share `cluster/dex/templates/header.html` and `footer.html`: the
-same palette as the oauth2-proxy page, a house mark, "Miller family sites",
-never "galaxy" or the Dex logo. Each of the four files is mounted over the
+same palette as the oauth2-proxy page, a house mark, never "galaxy" or the Dex
+logo. Beside the mark is the name of where the person is going, set by a script
+in `header.html` from the request's `state` (oauth2-proxy tiers) or
+`redirect_uri` (Immich): "Sonarr", "Movie & TV Requests", "Family Photos".
+Anything under `werethemille.rs` is "Miller family sites", and only that. A host
+missing from the script's `SITES` shows as its hostname, so add a name there
+when gating a new app. Each of the four files is mounted over the
 image's copy, so **diff them against the image's on a Dex bump**; the other
 stock pages (approval, password, device) are unused and only restyled.
 

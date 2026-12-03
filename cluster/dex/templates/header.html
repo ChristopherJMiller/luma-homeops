@@ -7,6 +7,10 @@
   dark with the device, a house mark instead of the Dex logo, and no "galaxy".
   The people who see it are family members signing in, not operators.
 
+  The name beside the house mark is where the person is going, worked out in the
+  script below the mark (Dex gives a template no client or destination). Only
+  werethemille.rs is "Miller family sites"; an unlisted host shows its hostname.
+
   The image's main.css and dark theme still load first, so pages we have not
   restyled (approval, password, device, oob — none in use today) keep working;
   the rules below override what they share.
@@ -17,7 +21,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex">
-    <title>Sign in · Miller family sites</title>
+    <title>Sign in</title>
     <link href="{{ url .ReqPath "static/main.css" }}" rel="stylesheet">
     <link href="{{ url .ReqPath "theme/styles.css" }}" rel="stylesheet">
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237aa2f7' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 10.5 12 3l9 7.5'/%3E%3Cpath d='M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5'/%3E%3C/svg%3E">
@@ -88,7 +92,46 @@
   <body class="theme-body">
     <header class="family-brand">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>
-      <span>Miller family sites</span>
+      <span id="family-brand-name" hidden></span>
     </header>
+    <script>
+    (function () {
+      // What each site is called, keyed by host. Keep the family ones in step with
+      // SITES in cluster/oauth2-proxy/templates/error.html. Every host under
+      // werethemille.rs is "Miller family sites"; an unlisted host shows as itself.
+      var SITES = {
+        "requests.chrismiller.xyz": "Movie & TV Requests",
+        "photos.chrismiller.xyz": "Family Photos",
+        "sonarr.chrismiller.xyz": "Sonarr",
+        "radarr.chrismiller.xyz": "Radarr",
+        "lidarr.chrismiller.xyz": "Lidarr",
+        "prowlarr.chrismiller.xyz": "Prowlarr",
+        "sabnzbd.chrismiller.xyz": "SABnzbd",
+        "maintainerr.chrismiller.xyz": "Maintainerr",
+        "share.chrismiller.xyz": "File Share",
+        "kvm.mac.luma.chrismiller.xyz": "Work Mac"
+      };
+      // Clients whose redirect_uri is not a web page (the Immich phone app).
+      var CLIENTS = { "immich": "photos.chrismiller.xyz" };
+
+      // oauth2-proxy puts the page being opened in `state` ("<nonce>:<url>"); an
+      // app that is its own Dex client (Immich) only has its redirect_uri.
+      function host(raw) {
+        try { return /^https:\/\//.test(raw) ? new URL(raw).hostname : ""; } catch (e) { return ""; }
+      }
+      var q = new URLSearchParams(location.search);
+      var state = q.get("state") || "";
+      var h = host(state.slice(state.indexOf(":") + 1)) || host(q.get("redirect_uri") || "")
+        || CLIENTS[q.get("client_id") || ""] || "";
+      // The tier's own callback host says nothing about the destination.
+      if (/^auth-/.test(h)) h = "";
+      if (!h) return;
+      var name = /(^|\.)werethemille\.rs$/.test(h) ? "Miller family sites" : (SITES[h] || h);
+      var el = document.getElementById("family-brand-name");
+      el.textContent = name;
+      el.hidden = false;
+      document.title = "Sign in · " + name;
+    })();
+    </script>
 
     <div class="dex-container">
