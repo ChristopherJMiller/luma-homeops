@@ -33,9 +33,9 @@ ports:
   20: {untagged: 1}
   21: {untagged: 1}
   22: {untagged: 1, desc: "BMC middle .117"}
-  23: {untagged: 1, desc: "top .240 (1G copper since 2026-12-01; back to port 27 when its SFP+ module is replaced)"}
+  23: {untagged: 1}
   24: {untagged: 1, desc: "BMC top .119"}
   25: {untagged: 1, desc: "bottom .242 (10G)"}
   26: {untagged: 1, desc: "middle .241 (10G)"}
-  27: {untagged: 1, desc: "empty: top's SFP+ module failed 2026-11-13 and hung the switch; do not reinsert it"}
+  27: {untagged: 1, desc: "top .240 (10G; replacement SFP+ module since 2026-12-04, the first one failed 2026-11-13)"}
   28: {untagged: 1}

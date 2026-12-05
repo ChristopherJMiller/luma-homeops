@@ -250,8 +250,12 @@ were clean:
 - All three nodes have static addresses (`nodes/node-NODE.patch.yaml`), applied
   live one node at a time with no packet loss. No DHCP server can move them.
 
+On 2026-12-04 a replacement SFP+ module went into port 27 with the switch
+running, and top moved back to it at 10 Gb/s, its link down for 5 s. Nothing
+has shown yet how the new module behaves when the switch boots, which is when
+the old one failed. Never reinsert the old one.
+
 Still open:
 
-- A replacement SFP+ module for port 27. Do not reinsert the failed one.
 - Middle sits at 96% of its memory requests (top 78%, bottom 92%). The media
   pods restart onto middle, so `NodeMemoryRequestsHigh` keeps firing there.
