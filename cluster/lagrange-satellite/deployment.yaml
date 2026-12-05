@@ -57,7 +57,7 @@ spec:
             - {name: assembled, mountPath: /out}
       containers:
         - name: wg
-          image: ghcr.io/linuxserver/wireguard:latest
+          image: ghcr.io/linuxserver/wireguard:latest@sha256:46c207bbe7dfaec357eba677f9a636df0f0619a692323a88ba077f803328235c
           command: [/bin/sh, -ec]
           args:
             - |
