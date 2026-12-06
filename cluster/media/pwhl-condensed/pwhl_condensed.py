@@ -9,11 +9,19 @@ Standard library only: the image ships yt-dlp as a CLI, not a package.
 
 from __future__ import annotations
 
+import argparse
+import json
+import os
 import re
+import subprocess
+import sys
+import time
+import urllib.request
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Mapping
+from urllib.parse import quote
 
 SCEPTRES = "Toronto Sceptres"
 TORRENT = "Seattle Torrent"
@@ -126,3 +134,202 @@ def prune(show: Path, keep: int) -> list[Path]:
         if season.is_dir() and not any(season.iterdir()):
             season.rmdir()
     return deleted
+
+
+# --- I/O: yt-dlp and Plex ------------------------------------------------------
+
+SECTION = "2"  # Plex "TV Shows"; the DVR files league games there too
+DEFAULTS = {
+    "PLEX_URL": "http://mm-plex.media.svc.cluster.local:32400",
+    "PWHL_ROOT": "/data/tvshows",
+    "PWHL_SOURCE": "https://www.youtube.com/@thepwhlofficial/videos",
+    "PWHL_LIMIT": "150",
+    "PWHL_MAX_AGE_DAYS": "21",
+    "PWHL_KEEP": "5",
+    "PWHL_RATE": "20M",  # mm-media is SMR: never write in unthrottled bursts
+    "PWHL_MAX_DOWNLOADS": "6",
+    "PWHL_ARCHIVE": "/data/tvshows/.pwhl-condensed-archive.txt",
+}
+TITLE_WAIT_TRIES = 8
+TITLE_WAIT_SECONDS = 15
+
+
+def log(*parts: object) -> None:
+    print(*parts, flush=True)
+
+
+def list_videos(source: str, limit: int, run=subprocess.run) -> list[dict]:
+    argv = ["yt-dlp", "--flat-playlist", "--playlist-end", str(limit), "--dump-json", "--no-warnings", source]
+    result = run(argv, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"yt-dlp listing failed: {result.stderr[-500:]}")
+    return [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+
+
+def download(video_id: str, dest: Path, archive: Path, rate: str, run=subprocess.run) -> bool:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    argv = [
+        "yt-dlp",
+        "-f", "bv*[height<=1080]+ba/b[height<=1080]",
+        "--merge-output-format", "mp4",
+        "--limit-rate", rate,
+        "--download-archive", str(archive),
+        "--no-progress",
+        "--no-playlist",
+        "-o", str(dest).replace("%", "%%"),  # -o is an output template
+        f"https://www.youtube.com/watch?v={video_id}",
+    ]
+    return run(argv).returncode == 0
+
+
+class Plex:
+    def __init__(self, base: str, token: str, opener=urllib.request.urlopen):
+        self.base = base.rstrip("/")
+        self.token = token
+        self.opener = opener
+
+    def _request(self, method: str, path: str, headers: Mapping[str, str] | None = None) -> bytes:
+        req = urllib.request.Request(self.base + path, method=method)
+        req.add_header("Accept", "application/json")
+        req.add_header("X-Plex-Token", self.token)  # header, so the token never lands in a URL or log
+        for key, value in (headers or {}).items():
+            req.add_header(key, value)
+        with self.opener(req, timeout=30) as resp:
+            return resp.read()
+
+    def get(self, path: str, headers: Mapping[str, str] | None = None) -> dict:
+        body = self._request("GET", path, headers)
+        return json.loads(body) if body else {}
+
+    def put(self, path: str) -> None:
+        self._request("PUT", path)
+
+    def dvr_items(self) -> list[dict]:
+        """PWHL Hockey episodes in the library plus watch history (it outlives deleted recordings)."""
+        items = []
+        shows = self.get(f"/library/sections/{SECTION}/all?type=2&title={quote(DVR_SHOW)}")
+        for show in shows.get("MediaContainer", {}).get("Metadata", []):
+            if show.get("title") == DVR_SHOW:
+                leaves = self.get(f"/library/metadata/{show['ratingKey']}/allLeaves")
+                items += leaves.get("MediaContainer", {}).get("Metadata", [])
+        history = self.get(f"/status/sessions/history/all?librarySectionID={SECTION}")
+        items += history.get("MediaContainer", {}).get("Metadata", [])
+        return items
+
+    def refresh(self, path: Path) -> None:
+        self.get(f"/library/sections/{SECTION}/refresh?path={quote(str(path))}")
+
+    def fix_titles(self, roots: list[Path]) -> int:
+        """Keep our shows local (unmatched) and title each episode with its matchup."""
+        prefixes = tuple(f"{root}/" for root in roots)
+        recent = self.get(
+            f"/library/sections/{SECTION}/all?type=4&sort=addedAt:desc",
+            {"X-Plex-Container-Start": "0", "X-Plex-Container-Size": "300"},
+        )
+        unmatched, changed = set(), 0
+        for ep in recent.get("MediaContainer", {}).get("Metadata", []):
+            try:
+                path = ep["Media"][0]["Part"][0]["file"]
+            except (KeyError, IndexError):
+                continue
+            if not path.startswith(prefixes):
+                continue
+            show = ep.get("grandparentRatingKey")
+            if show and show not in unmatched and not (ep.get("grandparentGuid") or "").startswith("local://"):
+                self.put(f"/library/metadata/{show}/unmatch")
+                unmatched.add(show)
+            want = title_from_filename(Path(path).name)
+            if want and ep.get("title") != want:
+                self.put(
+                    f"/library/sections/{SECTION}/all?type=4&id={ep['ratingKey']}"
+                    f"&title.value={quote(want)}&title.locked=1"
+                )
+                changed += 1
+        return changed
+
+
+def main(
+    argv: list[str] | None = None,
+    env: Mapping[str, str] = os.environ,
+    today: date | None = None,
+    plex: Plex | None = None,
+    run=subprocess.run,
+    sleep=time.sleep,
+) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--dry-run", action="store_true", help="log decisions; download, delete and touch Plex not at all")
+    args = parser.parse_args(argv)
+    cfg = {key: env.get(key, default) for key, default in DEFAULTS.items()}
+    root, archive = Path(cfg["PWHL_ROOT"]), Path(cfg["PWHL_ARCHIVE"])
+    today = today or date.today()
+    failed = False
+
+    try:
+        entries = list_videos(cfg["PWHL_SOURCE"], int(cfg["PWHL_LIMIT"]), run=run)
+    except (RuntimeError, ValueError) as err:
+        log("error:", err)
+        return 1
+    games = [game for game in map(parse_game, entries) if game]
+    log(f"listing: {len(entries)} videos, {len(games)} condensed games")
+
+    if plex is None:
+        token = env.get("PLEX_TOKEN")
+        if not token:
+            log("error: PLEX_TOKEN is not set")
+            return 1
+        plex = Plex(cfg["PLEX_URL"], token)
+    try:
+        covered = covered_dates(plex.dvr_items())
+    except Exception as err:  # Plex unknown: fail closed for the Torrent, carry on for the Sceptres
+        log("error: Plex DVR lookup failed, skipping Torrent games:", err)
+        covered, failed = None, True
+
+    changed, fetched, attempts = set(), 0, 0
+    for team, game in select(games, covered, today, int(cfg["PWHL_MAX_AGE_DAYS"])):
+        dest = target_path(root, team, game)
+        if dest.exists():
+            log("skip-exists", game.date, game.matchup)
+            continue
+        if attempts >= int(cfg["PWHL_MAX_DOWNLOADS"]):
+            log("skip-cap", game.date, game.matchup)
+            continue
+        attempts += 1
+        if args.dry_run:
+            log("would-download", team, game.date, game.matchup, game.video_id)
+            continue
+        if not download(game.video_id, dest, archive, cfg["PWHL_RATE"], run=run):
+            log("fail", team, game.date, game.matchup, game.video_id)
+            failed = True
+        elif dest.exists():
+            log("download", team, game.date, game.matchup)
+            changed.add(team)
+            fetched += 1
+        else:
+            log("archived", team, game.date, game.matchup)
+    if args.dry_run:
+        return 1 if failed else 0
+
+    for team in (SCEPTRES, TORRENT):
+        show = show_dir(root, team)
+        for path in prune(show, int(cfg["PWHL_KEEP"])) if show.is_dir() else []:
+            log("prune", path.name)
+            changed.add(team)
+
+    try:
+        for team in sorted(changed):
+            plex.refresh(show_dir(root, team))
+        roots = [show_dir(root, team) for team in (SCEPTRES, TORRENT)]
+        titled = plex.fix_titles(roots)
+        for _ in range(TITLE_WAIT_TRIES):  # the scan is async; wait for this run's files
+            if titled >= fetched:
+                break
+            sleep(TITLE_WAIT_SECONDS)
+            titled += plex.fix_titles(roots)
+    except Exception as err:
+        log("error: Plex refresh/titles failed:", err)
+        failed = True
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -111,3 +111,238 @@ def test_prune_keeps_newest_and_ignores_partials(tmp_path):
     deleted = m.prune(show, 5)
     assert sorted(re.search(r"\d{4}-\d{2}-\d{2}", p.name).group() for p in deleted) == ["2026-12-06", "2026-12-08"]
     assert part.exists() and len(list(show.rglob("*.mp4"))) == 5
+
+
+# --- Task 2: yt-dlp / Plex I/O and main ---------------------------------------
+
+import json
+import subprocess
+import urllib.error
+
+LISTING_URL = "https://www.youtube.com/@thepwhlofficial/videos"
+
+
+class FakeRun:
+    """Stands in for subprocess.run: answers the listing call, plays download outcomes."""
+
+    def __init__(self, entries=(), download_codes=(), write_files=True):
+        self.entries = list(entries)
+        self.codes = list(download_codes)
+        self.write_files = write_files
+        self.calls = []
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append(list(argv))
+        if "--flat-playlist" in argv:
+            out = "\n".join(json.dumps(e) for e in self.entries) + "\n"
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        code = self.codes.pop(0) if self.codes else 0
+        if code == 0 and self.write_files:
+            Path(argv[argv.index("-o") + 1].replace("%%", "%")).write_bytes(b"video")
+        return subprocess.CompletedProcess(argv, code, "", "boom" if code else "")
+
+    @property
+    def downloads(self):
+        return [c for c in self.calls if "--flat-playlist" not in c]
+
+
+class FakePlex:
+    def __init__(self, items=(), fail=False):
+        self.items = list(items)
+        self.fail = fail
+        self.refreshed = []
+        self.fixed = 0
+
+    def dvr_items(self):
+        if self.fail:
+            raise urllib.error.URLError("plex down")
+        return self.items
+
+    def refresh(self, path):
+        self.refreshed.append(path)
+
+    def fix_titles(self, roots):
+        self.fixed += 1
+        return 0
+
+
+def env_for(tmp_path, **extra):
+    env = {"PWHL_ROOT": str(tmp_path), "PWHL_ARCHIVE": str(tmp_path / "archive.txt")}
+    env.update(extra)
+    return env
+
+
+TODAY = date(2026, 12, 20)
+SCEPTRES_GAME = E("PWHL: Toronto Sceptres at Ottawa Charge | December 6, 2026", vid="s1")
+TORRENT_COVERED = E("PWHL: Seattle Torrent at San Jose Sea Lions | December 9, 2026", vid="t1")
+TORRENT_GAP = E("PWHL: Vancouver Goldeneyes at Seattle Torrent | December 5, 2026", vid="t2")
+COVERED = [{"grandparentTitle": "PWHL Hockey", "title": "Seattle Torrent at San Jose Sea Lions", "originallyAvailableAt": "2026-12-09"}]
+
+
+def test_list_videos_parses_json_lines():
+    run = FakeRun([E("a", vid="1"), E("b", vid="2")])
+    got = m.list_videos(LISTING_URL, 150, run=run)
+    assert [g["id"] for g in got] == ["1", "2"]
+    argv = run.calls[0]
+    assert argv[0] == "yt-dlp" and "--flat-playlist" in argv and argv[argv.index("--playlist-end") + 1] == "150"
+    assert argv[-1] == LISTING_URL
+
+
+def test_list_videos_raises_on_failure():
+    def run(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, 1, "", "HTTP Error 429")
+
+    try:
+        m.list_videos(LISTING_URL, 150, run=run)
+    except RuntimeError as err:
+        assert "429" in str(err)
+    else:
+        raise AssertionError("expected RuntimeError")
+
+
+def test_download_argv(tmp_path):
+    run = FakeRun()
+    dest = tmp_path / "show" / "Season 2026" / "100% hockey.mp4"
+    assert m.download("abc", dest, tmp_path / "archive.txt", "20M", run=run) is True
+    argv = run.calls[0]
+    assert dest.parent.is_dir()
+    assert argv[argv.index("--limit-rate") + 1] == "20M"
+    assert argv[argv.index("--download-archive") + 1] == str(tmp_path / "archive.txt")
+    assert argv[argv.index("-o") + 1] == str(dest).replace("%", "%%")
+    assert argv[argv.index("--merge-output-format") + 1] == "mp4"
+    assert argv[-1] == "https://www.youtube.com/watch?v=abc"
+
+
+def test_main_happy_path(tmp_path):
+    run = FakeRun([SCEPTRES_GAME, TORRENT_COVERED])
+    plex = FakePlex(COVERED)
+    rc = m.main([], env=env_for(tmp_path), today=TODAY, plex=plex, run=run, sleep=lambda s: None)
+    assert rc == 0
+    assert [c[-1] for c in run.downloads] == ["https://www.youtube.com/watch?v=s1"]
+    assert plex.refreshed == [m.show_dir(tmp_path, m.SCEPTRES)]
+    assert plex.fixed >= 1
+
+
+def test_main_dry_run_writes_nothing(tmp_path):
+    run = FakeRun([SCEPTRES_GAME, TORRENT_GAP])
+    plex = FakePlex(COVERED)
+    rc = m.main(["--dry-run"], env=env_for(tmp_path), today=TODAY, plex=plex, run=run, sleep=lambda s: None)
+    assert rc == 0
+    assert run.downloads == [] and plex.refreshed == [] and plex.fixed == 0
+    assert [p for p in tmp_path.rglob("*") if p.is_file()] == []
+
+
+def test_main_plex_down_exits_nonzero_and_skips_torrent(tmp_path):
+    run = FakeRun([SCEPTRES_GAME, TORRENT_GAP])
+    rc = m.main([], env=env_for(tmp_path), today=TODAY, plex=FakePlex(fail=True), run=run, sleep=lambda s: None)
+    assert rc == 1
+    assert [c[-1] for c in run.downloads] == ["https://www.youtube.com/watch?v=s1"]
+
+
+def test_main_download_failure_continues_and_exits_1(tmp_path):
+    run = FakeRun([SCEPTRES_GAME, TORRENT_GAP], download_codes=[1, 0])
+    rc = m.main([], env=env_for(tmp_path), today=TODAY, plex=FakePlex(), run=run, sleep=lambda s: None)
+    assert rc == 1
+    assert len(run.downloads) == 2
+    assert m.show_dir(tmp_path, m.TORRENT).exists()
+
+
+def test_main_caps_downloads(tmp_path):
+    entries = [E(f"PWHL: Toronto Sceptres at Ottawa Charge | December {d}, 2026", vid=f"s{d}") for d in range(1, 9)]
+    run = FakeRun(entries)
+    rc = m.main([], env=env_for(tmp_path, PWHL_MAX_DOWNLOADS="6"), today=TODAY, plex=FakePlex(), run=run, sleep=lambda s: None)
+    assert rc == 0 and len(run.downloads) == 6
+
+
+def test_main_skips_existing_target(tmp_path):
+    game = m.parse_game(SCEPTRES_GAME)
+    dest = m.target_path(tmp_path, m.SCEPTRES, game)
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(b"already here")
+    run = FakeRun([SCEPTRES_GAME])
+    rc = m.main([], env=env_for(tmp_path), today=TODAY, plex=FakePlex(), run=run, sleep=lambda s: None)
+    assert rc == 0 and run.downloads == []
+
+
+def test_main_archived_is_not_a_change(tmp_path):
+    run = FakeRun([SCEPTRES_GAME], write_files=False)  # yt-dlp exits 0 but the id is in its archive
+    plex = FakePlex()
+    rc = m.main([], env=env_for(tmp_path), today=TODAY, plex=plex, run=run, sleep=lambda s: None)
+    assert rc == 0 and plex.refreshed == []
+
+
+class FakeOpener:
+    """Stands in for urllib.request.urlopen; routes by method + path."""
+
+    def __init__(self, routes):
+        self.routes = routes
+        self.requests = []
+
+    def __call__(self, req, timeout=None):
+        self.requests.append(req)
+        path = req.full_url.split("32400", 1)[1]
+        body = self.routes.get((req.get_method(), path.split("?")[0]), {})
+
+        class Resp:
+            def __enter__(self_inner):
+                return self_inner
+
+            def __exit__(self_inner, *a):
+                return False
+
+            def read(self_inner):
+                return json.dumps(body).encode()
+
+        return Resp()
+
+
+BASE = "http://mm-plex.media.svc.cluster.local:32400"
+
+
+def test_plex_sends_token_header_not_query():
+    opener = FakeOpener({})
+    m.Plex(BASE, "sekrit", opener=opener).get("/library/sections")
+    req = opener.requests[0]
+    assert req.get_header("X-plex-token") == "sekrit"
+    assert "sekrit" not in req.full_url
+    assert req.get_header("Accept") == "application/json"
+
+
+def test_dvr_items_combines_show_episodes_and_history():
+    ep = {"grandparentTitle": "PWHL Hockey", "title": "Seattle Torrent at San Jose Sea Lions", "originallyAvailableAt": "2026-12-09"}
+    hist = {"grandparentTitle": "PWHL Hockey", "title": "Minnesota Frost at Seattle Torrent", "originallyAvailableAt": "2026-12-13"}
+    opener = FakeOpener({
+        ("GET", "/library/sections/2/all"): {"MediaContainer": {"Metadata": [
+            {"ratingKey": "9", "title": "PWHL Hockey"}, {"ratingKey": "8", "title": "PWHL Hockey Classics"}]}},
+        ("GET", "/library/metadata/9/allLeaves"): {"MediaContainer": {"Metadata": [ep]}},
+        ("GET", "/status/sessions/history/all"): {"MediaContainer": {"Metadata": [hist]}},
+    })
+    got = m.Plex(BASE, "t", opener=opener).dvr_items()
+    assert ep in got and hist in got and len(got) == 2
+    assert not any("/library/metadata/8/" in r.full_url for r in opener.requests)
+
+
+def test_dvr_items_without_show_uses_history_only():
+    opener = FakeOpener({("GET", "/library/sections/2/all"): {"MediaContainer": {"size": 0}}})
+    assert m.Plex(BASE, "t", opener=opener).dvr_items() == []
+
+
+def test_fix_titles_unmatches_and_sets_titles(tmp_path):
+    root = Path("/data/tvshows/PWHL Condensed - Toronto Sceptres")
+    name = "PWHL Condensed - Toronto Sceptres - 2026-12-06 - Toronto Sceptres at Ottawa Charge.mp4"
+
+    def ep(rk, title, path, guid):
+        return {"ratingKey": rk, "title": title, "grandparentRatingKey": "77", "grandparentGuid": guid,
+                "Media": [{"Part": [{"file": path}]}]}
+
+    opener = FakeOpener({("GET", "/library/sections/2/all"): {"MediaContainer": {"Metadata": [
+        ep("1", "2026-12-06", f"{root}/Season 2026/{name}", "plex://show/abc"),
+        ep("2", "Toronto Sceptres at Ottawa Charge", f"{root}/Season 2026/{name}", "plex://show/abc"),
+        ep("3", "Dallas Stars at Seattle Kraken", "/data/tvshows/NHL Hockey (2008)/Season 2026/x.ts", "plex://show/nhl"),
+    ]}}})
+    n = m.Plex(BASE, "t", opener=opener).fix_titles([root])
+    puts = [r.full_url.split("32400", 1)[1] for r in opener.requests if r.get_method() == "PUT"]
+    assert n == 1
+    assert puts.count("/library/metadata/77/unmatch") == 1
+    assert any(p.startswith("/library/sections/2/all?type=4&id=1&title.value=Toronto%20Sceptres%20at%20Ottawa%20Charge&title.locked=1") for p in puts)
+    assert not any("id=2&" in p or "id=3&" in p for p in puts)
