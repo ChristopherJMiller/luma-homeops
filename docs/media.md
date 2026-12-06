@@ -135,6 +135,37 @@ end, no crash/OOM/tuner conflict/node outage — so the EPG slot for that airing
 was short. Check `GET /media/subscriptions/scheduled` (`beginsAt`/`endsAt`)
 before a game you care about; a 2.5–3 h slot is normal.
 
+### PWHL condensed games
+
+The `pwhl-condensed` CronJob (`cluster/media/pwhl-condensed.yaml`, 05:00 PT)
+puts the league's condensed games of about 74 minutes into Plex. The league
+posts them to its YouTube channel about two days after each game. The job
+downloads every Toronto Sceptres game, plus any Seattle Torrent game that
+the DVR didn't record. A Torrent game counts as recorded when `PWHL Hockey`
+has an episode with that date, or Plex's watch history shows one, which
+covers recordings that retention already deleted. If Plex doesn't answer,
+the job skips the Torrent games and fails, so `KubeJobFailed` fires.
+
+- Files land in `/data/tvshows/PWHL Condensed - <team>/Season YYYY/`. Each
+  team gets its own show, because Plex merges two same-date files in one
+  date-named show into a single episode. Plex lists them as `PWHL Condensed
+  Toronto Sceptres` and `PWHL Condensed Seattle Torrent`, local shows with no
+  online match. The job keeps the newest 5 per team, un-matches a show if
+  Plex ever matches it online, and titles each episode with its matchup. The
+  2026-12-05 live test got 1080p H.264 + AAC, 74 min, about 2 GB, in 5 minutes.
+- It fetches at most 3 games a night, newest first, and only each team's
+  newest 5. `/data/tvshows/.pwhl-condensed-archive.txt` lists every video
+  it fetched or found recorded by the DVR, so neither comes back later.
+  To fetch one again, delete its id line. Each run logs `dvr-covered:` and
+  a `skip-covered` line per Torrent game the DVR has.
+- Run it now: `kubectl -n media create job --from=cronjob/pwhl-condensed
+  pwhl-condensed-manual`. To see decisions only, render that Job with
+  `--dry-run=client -o yaml` and append `--dry-run` to the `command`.
+- Script and tests: `cluster/media/pwhl-condensed/pwhl_condensed.py`,
+  `scripts/test_pwhl_condensed.py`. Renovate bumps the yt-dlp image. When
+  YouTube changes break listing or downloads, a newer image is the usual fix.
+- Design: `docs/superpowers/specs/2026-12-05-pwhl-condensed-games-design.md`.
+
 ## spelunkr-iptv (Live TV tuner)
 
 `cluster/media/spelunkr-iptv.yaml`, in the `media` Argo app. It acts as an
