@@ -113,6 +113,19 @@ def test_prune_keeps_newest_and_ignores_partials(tmp_path):
     assert part.exists() and len(list(show.rglob("*.mp4"))) == 5
 
 
+def test_prune_and_titles_ignore_ytdlp_fragments(tmp_path):
+    show = m.show_dir(tmp_path, m.SCEPTRES)
+    for d in (6, 8, 12, 15, 19):
+        p = m.target_path(tmp_path, m.SCEPTRES, m.Game("x", "Toronto Sceptres", "Ottawa Charge", date(2026, 12, d)))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    stem = "PWHL Condensed - Toronto Sceptres - 2026-12-27 - Toronto Sceptres at Boston Fleet"
+    for leftover in (f"{stem}.f399.mp4", f"{stem}.temp.mp4"):
+        (show / "Season 2026" / leftover).write_bytes(b"x")
+        assert m.title_from_filename(leftover) is None
+    assert m.prune(show, 5) == []
+
+
 # --- Task 2: yt-dlp / Plex I/O and main ---------------------------------------
 
 import json
@@ -138,7 +151,8 @@ class FakeRun:
             return subprocess.CompletedProcess(argv, 0, out, "")
         code = self.codes.pop(0) if self.codes else 0
         if code == 0 and self.write_files:
-            Path(argv[argv.index("-o") + 1].replace("%%", "%")).write_bytes(b"video")
+            home = next(a.split(":", 1)[1] for a in argv if a.startswith("home:"))
+            Path(home, argv[argv.index("-o") + 1].replace("%%", "%")).write_bytes(b"video")
         return subprocess.CompletedProcess(argv, code, "", "boom" if code else "")
 
     @property
@@ -203,14 +217,25 @@ def test_list_videos_raises_on_failure():
 def test_download_argv(tmp_path):
     run = FakeRun()
     dest = tmp_path / "show" / "Season 2026" / "100% hockey.mp4"
-    assert m.download("abc", dest, tmp_path / "archive.txt", "20M", run=run) is True
+    temp = tmp_path / ".tmp"
+    assert m.download("abc", dest, tmp_path / "archive.txt", "20M", temp, run=run) is True
     argv = run.calls[0]
-    assert dest.parent.is_dir()
+    assert dest.parent.is_dir() and dest.exists()
     assert argv[argv.index("--limit-rate") + 1] == "20M"
     assert argv[argv.index("--download-archive") + 1] == str(tmp_path / "archive.txt")
-    assert argv[argv.index("-o") + 1] == str(dest).replace("%", "%%")
+    # fragments and merges happen in the temp dir; only the finished file lands in the show
+    assert f"home:{dest.parent}" in argv and f"temp:{temp}" in argv
+    assert argv[argv.index("-o") + 1] == "100%% hockey.mp4"
     assert argv[argv.index("--merge-output-format") + 1] == "mp4"
     assert argv[-1] == "https://www.youtube.com/watch?v=abc"
+
+
+def test_download_format_prefers_h264_and_never_falls_back_below_720p(tmp_path):
+    run = FakeRun()
+    m.download("abc", tmp_path / "s" / "x.mp4", tmp_path / "a.txt", "20M", tmp_path / "t", run=run)
+    fmt = run.calls[0][run.calls[0].index("-f") + 1]
+    assert fmt.split("/")[0] == "bv*[height<=1080][height>=720][vcodec^=avc1]+ba[acodec^=mp4a]"
+    assert all("[height>=720]" in alt and alt.startswith("bv*") for alt in fmt.split("/"))
 
 
 def test_main_happy_path(tmp_path):
@@ -224,7 +249,7 @@ def test_main_happy_path(tmp_path):
 
 
 def test_main_dry_run_writes_nothing(tmp_path):
-    run = FakeRun([SCEPTRES_GAME, TORRENT_GAP])
+    run = FakeRun([SCEPTRES_GAME, TORRENT_GAP, TORRENT_COVERED])
     plex = FakePlex(COVERED)
     rc = m.main(["--dry-run"], env=env_for(tmp_path), today=TODAY, plex=plex, run=run, sleep=lambda s: None)
     assert rc == 0
@@ -247,11 +272,74 @@ def test_main_download_failure_continues_and_exits_1(tmp_path):
     assert m.show_dir(tmp_path, m.TORRENT).exists()
 
 
+def sceptres_games(days):
+    return [E(f"PWHL: Toronto Sceptres at Ottawa Charge | December {d}, 2026", vid=f"s{d}") for d in days]
+
+
 def test_main_caps_downloads(tmp_path):
-    entries = [E(f"PWHL: Toronto Sceptres at Ottawa Charge | December {d}, 2026", vid=f"s{d}") for d in range(1, 9)]
-    run = FakeRun(entries)
-    rc = m.main([], env=env_for(tmp_path, PWHL_MAX_DOWNLOADS="6"), today=TODAY, plex=FakePlex(), run=run, sleep=lambda s: None)
+    run = FakeRun(sceptres_games(range(1, 9)))
+    env = env_for(tmp_path, PWHL_MAX_DOWNLOADS="6", PWHL_KEEP="10")
+    rc = m.main([], env=env, today=TODAY, plex=FakePlex(), run=run, sleep=lambda s: None)
     assert rc == 0 and len(run.downloads) == 6
+
+
+def test_main_default_cap_is_3_newest_first(tmp_path):
+    run = FakeRun(sceptres_games(range(1, 6)))
+    rc = m.main([], env=env_for(tmp_path), today=TODAY, plex=FakePlex(), run=run, sleep=lambda s: None)
+    assert rc == 0
+    assert [c[-1].rsplit("=", 1)[1] for c in run.downloads] == ["s5", "s4", "s3"]
+
+
+def test_main_only_fetches_newest_keep_per_team(tmp_path):
+    run = FakeRun(sceptres_games(range(1, 9)))
+    env = env_for(tmp_path, PWHL_MAX_DOWNLOADS="10")
+    rc = m.main([], env=env, today=TODAY, plex=FakePlex(), run=run, sleep=lambda s: None)
+    assert rc == 0
+    assert sorted(c[-1].rsplit("=", 1)[1] for c in run.downloads) == ["s4", "s5", "s6", "s7", "s8"]
+
+
+def test_main_clears_temp_dir(tmp_path):
+    leftover = tmp_path / ".pwhl-condensed-tmp" / "old.f399.mp4"
+    leftover.parent.mkdir()
+    leftover.write_bytes(b"x")
+    run = FakeRun([SCEPTRES_GAME])
+    assert m.main([], env=env_for(tmp_path), today=TODAY, plex=FakePlex(), run=run, sleep=lambda s: None) == 0
+    assert not leftover.exists()
+    assert f"temp:{tmp_path / '.pwhl-condensed-tmp'}" in run.downloads[0]
+
+
+def test_main_covered_torrent_is_logged_and_archived(tmp_path, capsys):
+    env = env_for(tmp_path)
+    run = FakeRun([TORRENT_COVERED])
+    assert m.main([], env=env, today=TODAY, plex=FakePlex(COVERED), run=run, sleep=lambda s: None) == 0
+    out = capsys.readouterr().out
+    assert "dvr-covered: 2026-12-09" in out
+    assert "skip-covered 2026-12-09 Seattle Torrent at San Jose Sea Lions" in out
+    assert "youtube t1" in (tmp_path / "archive.txt").read_text().splitlines()
+    # weeks later the unwatched recording is gone (keep 3) and has no history row: still no download
+    run2 = FakeRun([TORRENT_COVERED])
+    assert m.main([], env=env, today=TODAY, plex=FakePlex(), run=run2, sleep=lambda s: None) == 0
+    assert run2.downloads == []
+
+
+def test_main_empty_listing_fails(tmp_path):
+    assert m.main([], env=env_for(tmp_path), today=TODAY, plex=FakePlex(), run=FakeRun([]), sleep=lambda s: None) == 1
+
+
+def test_main_listing_without_durations_fails(tmp_path):
+    run = FakeRun([E("PWHL: Toronto Sceptres at Ottawa Charge | December 6, 2026", None)])
+    assert m.main([], env=env_for(tmp_path), today=TODAY, plex=FakePlex(), run=run, sleep=lambda s: None) == 1
+
+
+def test_main_no_games_in_season_fails(tmp_path):
+    run = FakeRun([E("WHO STOOD OUT AT WORLDS? S2 EP07", 4243)])
+    assert m.main([], env=env_for(tmp_path), today=date(2027, 1, 20), plex=FakePlex(), run=run, sleep=lambda s: None) == 1
+
+
+def test_main_no_games_off_season_or_opening_week_ok(tmp_path):
+    for today in (date(2027, 7, 1), date(2026, 12, 6)):
+        run = FakeRun([E("WHO STOOD OUT AT WORLDS? S2 EP07", 4243)])
+        assert m.main([], env=env_for(tmp_path), today=today, plex=FakePlex(), run=run, sleep=lambda s: None) == 0
 
 
 def test_main_skips_existing_target(tmp_path):
@@ -327,25 +415,45 @@ def test_dvr_items_without_show_uses_history_only():
     assert m.Plex(BASE, "t", opener=opener).dvr_items() == []
 
 
+FIX_ROOT = Path("/data/tvshows/PWHL Condensed - Toronto Sceptres")
+FIX_NAME = "PWHL Condensed - Toronto Sceptres - 2026-12-06 - Toronto Sceptres at Ottawa Charge.mp4"
+
+
+def fix_ep(rk, title, path, guid):
+    return {"ratingKey": rk, "title": title, "grandparentRatingKey": "77", "grandparentGuid": guid,
+            "Media": [{"Part": [{"file": path}]}]}
+
+
+def show_at(*paths):
+    return {"MediaContainer": {"Metadata": [{"ratingKey": "77", "Location": [{"path": p} for p in paths]}]}}
+
+
 def test_fix_titles_unmatches_and_sets_titles(tmp_path):
-    root = Path("/data/tvshows/PWHL Condensed - Toronto Sceptres")
-    name = "PWHL Condensed - Toronto Sceptres - 2026-12-06 - Toronto Sceptres at Ottawa Charge.mp4"
-
-    def ep(rk, title, path, guid):
-        return {"ratingKey": rk, "title": title, "grandparentRatingKey": "77", "grandparentGuid": guid,
-                "Media": [{"Part": [{"file": path}]}]}
-
+    root, name = FIX_ROOT, FIX_NAME
+    ep = fix_ep
     opener = FakeOpener({("GET", "/library/sections/2/all"): {"MediaContainer": {"Metadata": [
         ep("1", "2026-12-06", f"{root}/Season 2026/{name}", "plex://show/abc"),
         ep("2", "Toronto Sceptres at Ottawa Charge", f"{root}/Season 2026/{name}", "plex://show/abc"),
         ep("3", "Dallas Stars at Seattle Kraken", "/data/tvshows/NHL Hockey (2008)/Season 2026/x.ts", "plex://show/nhl"),
-    ]}}})
+    ]}}, ("GET", "/library/metadata/77"): show_at(str(root))})
     n = m.Plex(BASE, "t", opener=opener).fix_titles([root])
     puts = [r.full_url.split("32400", 1)[1] for r in opener.requests if r.get_method() == "PUT"]
     assert n == 1
     assert puts.count("/library/metadata/77/unmatch") == 1
     assert any(p.startswith("/library/sections/2/all?type=4&id=1&title.value=Toronto%20Sceptres%20at%20Ottawa%20Charge&title.locked=1") for p in puts)
     assert not any("id=2&" in p or "id=3&" in p for p in puts)
+
+
+def test_fix_titles_never_unmatches_a_show_with_foreign_folders():
+    # Plex matched our folder onto the DVR's PWHL Hockey show: both folders now share one show
+    opener = FakeOpener({
+        ("GET", "/library/sections/2/all"): {"MediaContainer": {"Metadata": [
+            fix_ep("1", "2026-12-06", f"{FIX_ROOT}/Season 2026/{FIX_NAME}", "plex://show/pwhl")]}},
+        ("GET", "/library/metadata/77"): show_at(str(FIX_ROOT), "/data/tvshows/PWHL Hockey (2024)"),
+    })
+    m.Plex(BASE, "t", opener=opener).fix_titles([FIX_ROOT])
+    puts = [r.full_url.split("32400", 1)[1] for r in opener.requests if r.get_method() == "PUT"]
+    assert not any(p.endswith("/unmatch") for p in puts)
 
 
 # --- Task 3: manifests ---------------------------------------------------------

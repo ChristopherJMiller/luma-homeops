@@ -47,7 +47,7 @@ Kubernetes CronJob, kustomize, Argo CD, and pytest through pre-commit.
   and every one is about 4,449 s long. Accept durations from 3,600 to 5,400 s.
 - Defaults: source `https://www.youtube.com/@thepwhlofficial/videos`,
   listing limit 150, maximum game age 21 days, keep 5 per team, rate `20M`,
-  at most 6 downloads per run. The archive is
+  at most 3 downloads per run (changed from 6 in the final review: only the newest 5 per team are fetched, newest first). The archive is
   `/data/tvshows/.pwhl-condensed-archive.txt`.
 - Schedule: `0 5 * * *`, `timeZone: America/Los_Angeles`,
   `concurrencyPolicy: Forbid`.
@@ -434,3 +434,10 @@ def test_configmap_carries_script():
 - [ ] **Step 7: Check the first scheduled run** after 05:00 PT on the next
   day. Read the Job logs and confirm exit 0. If a condensed game from Dec
   5 or 6 has posted, confirm it's in Plex with its title.
+- [ ] **Step 8 (added in the final review): check the coverage rule once it
+  has something to cover.** After the Dec 9 Torrent game's condensed version
+  posts (about Dec 11), run the dry-run Job from Step 3. Expected:
+  `dvr-covered:` lists `2026-12-09`, and the log has `skip-covered 2026-12-09
+  Seattle Torrent at San Jose Sea Lions`. If it doesn't, the DVR's
+  `originallyAvailableAt` or the show title differs from what the rule
+  expects: fix the rule before the next Torrent recording.

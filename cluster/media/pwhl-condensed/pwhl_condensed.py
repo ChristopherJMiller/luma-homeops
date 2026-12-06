@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -35,8 +36,9 @@ MAX_SECONDS = 5400
 _TITLE = re.compile(
     r"^PWHL: (?P<away>.+?) at (?P<home>.+?) \| (?P<date>[A-Z][a-z]+ \d{1,2}, \d{4})$"
 )
-_FILE_DATE = re.compile(r" - (\d{4}-\d{2}-\d{2}) - ")
-_FILE_TITLE = re.compile(r"^PWHL Condensed - .+? - \d{4}-\d{2}-\d{2} - (?P<title>.+)\.mp4$")
+_GAME_FILE = re.compile(r"^PWHL Condensed - .+? - (?P<date>\d{4}-\d{2}-\d{2}) - (?P<title>.+)\.mp4$")
+# yt-dlp's per-stream fragments (<name>.f399.mp4) and merge output (<name>.temp.mp4)
+_LEFTOVER = re.compile(r"\.(f\d+|temp)$")
 
 
 @dataclass(frozen=True)
@@ -114,18 +116,23 @@ def target_path(root: Path, team: str, game: Game) -> Path:
     return show / f"Season {game.date.year}" / name
 
 
+def _game_file(name: str) -> re.Match | None:
+    match = _GAME_FILE.match(name)
+    return None if not match or _LEFTOVER.search(match["title"]) else match
+
+
 def title_from_filename(name: str) -> str | None:
-    match = _FILE_TITLE.match(name)
+    match = _game_file(name)
     return match["title"] if match else None
 
 
 def prune(show: Path, keep: int) -> list[Path]:
-    """Delete all but the newest `keep` games in a show; .part and other leftovers are ignored."""
+    """Delete all but the newest `keep` games in a show; yt-dlp leftovers are ignored."""
     dated = []
     for path in show.glob("Season */*.mp4"):
-        match = _FILE_DATE.search(path.name)
+        match = _game_file(path.name)
         if match:
-            dated.append((match[1], path))
+            dated.append((match["date"], path))
     dated.sort(reverse=True)
     deleted = [path for _, path in dated[keep:]]
     for path in deleted:
@@ -147,9 +154,16 @@ DEFAULTS = {
     "PWHL_MAX_AGE_DAYS": "21",
     "PWHL_KEEP": "5",
     "PWHL_RATE": "20M",  # mm-media is SMR: never write in unthrottled bursts
-    "PWHL_MAX_DOWNLOADS": "6",
+    "PWHL_MAX_DOWNLOADS": "3",  # ~4.5 GB a night at most on SMR
     "PWHL_ARCHIVE": "/data/tvshows/.pwhl-condensed-archive.txt",
 }
+# H.264 + AAC, which Plex's RX 580 decodes; never the 360p combined format,
+# which is all YouTube offers when it breaks the split streams.
+FORMAT = (
+    "bv*[height<=1080][height>=720][vcodec^=avc1]+ba[acodec^=mp4a]"
+    "/bv*[height<=1080][height>=720]+ba"
+)
+TEMP_DIR = ".pwhl-condensed-tmp"  # under PWHL_ROOT; Plex skips dot-folders
 TITLE_WAIT_TRIES = 8
 TITLE_WAIT_SECONDS = 15
 
@@ -166,17 +180,20 @@ def list_videos(source: str, limit: int, run=subprocess.run) -> list[dict]:
     return [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
 
 
-def download(video_id: str, dest: Path, archive: Path, rate: str, run=subprocess.run) -> bool:
+def download(video_id: str, dest: Path, archive: Path, rate: str, temp: Path, run=subprocess.run) -> bool:
+    """Fragments and the merge live in `temp` (same filesystem); only the finished file lands in the show."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     argv = [
         "yt-dlp",
-        "-f", "bv*[height<=1080]+ba/b[height<=1080]",
+        "-f", FORMAT,
         "--merge-output-format", "mp4",
         "--limit-rate", rate,
         "--download-archive", str(archive),
         "--no-progress",
         "--no-playlist",
-        "-o", str(dest).replace("%", "%%"),  # -o is an output template
+        "-P", f"home:{dest.parent}",
+        "-P", f"temp:{temp}",
+        "-o", dest.name.replace("%", "%%"),  # an output template; must be relative for -P to apply
         f"https://www.youtube.com/watch?v={video_id}",
     ]
     return run(argv).returncode == 0
@@ -216,6 +233,12 @@ class Plex:
         items += history.get("MediaContainer", {}).get("Metadata", [])
         return items
 
+    def _only_in(self, show: str, roots: list[Path]) -> bool:
+        meta = self.get(f"/library/metadata/{show}")
+        paths = [loc.get("path", "") for item in meta.get("MediaContainer", {}).get("Metadata", [])
+                 for loc in item.get("Location", [])]
+        return bool(paths) and all(any(p == str(r) or p.startswith(f"{r}/") for r in roots) for p in paths)
+
     def refresh(self, path: Path) -> None:
         self.get(f"/library/sections/{SECTION}/refresh?path={quote(str(path))}")
 
@@ -236,8 +259,9 @@ class Plex:
                 continue
             show = ep.get("grandparentRatingKey")
             if show and show not in unmatched and not (ep.get("grandparentGuid") or "").startswith("local://"):
-                self.put(f"/library/metadata/{show}/unmatch")
                 unmatched.add(show)
+                if self._only_in(show, roots):  # never un-match a show that also holds other folders
+                    self.put(f"/library/metadata/{show}/unmatch")
             want = title_from_filename(Path(path).name)
             if want and ep.get("title") != want:
                 self.put(
@@ -246,6 +270,18 @@ class Plex:
                 )
                 changed += 1
         return changed
+
+
+def in_season(day: date) -> bool:
+    """Regular season, roughly: condensed games post every few days. Opening week is exempt."""
+    return day.month in (1, 2, 3, 4) or (day.month == 12 and day.day >= 12)
+
+
+def read_archive(path: Path) -> set[str]:
+    try:
+        return {line.split()[1] for line in path.read_text().splitlines() if len(line.split()) == 2}
+    except FileNotFoundError:
+        return set()
 
 
 def main(
@@ -271,6 +307,13 @@ def main(
         return 1
     games = [game for game in map(parse_game, entries) if game]
     log(f"listing: {len(entries)} videos, {len(games)} condensed games")
+    # YouTube changes that yt-dlp doesn't report as errors: fail loudly, not quietly forever
+    if not entries or not any(isinstance(e.get("duration"), (int, float)) for e in entries):
+        log("error: listing came back empty or without durations")
+        return 1
+    if not games and in_season(today):
+        log("error: no condensed games in the listing during the season")
+        return 1
 
     if plex is None:
         token = env.get("PLEX_TOKEN")
@@ -284,11 +327,40 @@ def main(
         log("error: Plex DVR lookup failed, skipping Torrent games:", err)
         covered, failed = None, True
 
+    archived = read_archive(archive)
+    if covered is not None:
+        log("dvr-covered:", " ".join(sorted(d.isoformat() for d in covered)) or "none")
+        for game in games:
+            if team_for(game) == TORRENT and game.date in covered:
+                log("skip-covered", game.date, game.matchup)
+                if not args.dry_run and game.video_id not in archived:
+                    # remember it: keep-3 later deletes an unwatched recording without a history row
+                    with archive.open("a") as fh:
+                        fh.write(f"youtube {game.video_id}\n")
+                    archived.add(game.video_id)
+
+    keep = int(cfg["PWHL_KEEP"])
+    wanted = []
+    for team in (SCEPTRES, TORRENT):  # only the newest `keep` per team; older ones would be pruned at once
+        mine = sorted((g for t, g in select(games, covered, today, int(cfg["PWHL_MAX_AGE_DAYS"])) if t == team),
+                      key=lambda g: g.date, reverse=True)
+        wanted += [(team, g) for g in mine[:keep]]
+        for game in mine[keep:]:
+            log("skip-beyond-keep", game.date, game.matchup)
+    wanted.sort(key=lambda tg: tg[1].date, reverse=True)
+
+    if not args.dry_run:
+        temp = root / TEMP_DIR
+        shutil.rmtree(temp, ignore_errors=True)  # leftovers from a killed run
+        temp.mkdir(parents=True, exist_ok=True)
     changed, fetched, attempts = set(), 0, 0
-    for team, game in select(games, covered, today, int(cfg["PWHL_MAX_AGE_DAYS"])):
+    for team, game in wanted:
         dest = target_path(root, team, game)
         if dest.exists():
             log("skip-exists", game.date, game.matchup)
+            continue
+        if game.video_id in archived:
+            log("skip-archived", game.date, game.matchup)
             continue
         if attempts >= int(cfg["PWHL_MAX_DOWNLOADS"]):
             log("skip-cap", game.date, game.matchup)
@@ -297,7 +369,7 @@ def main(
         if args.dry_run:
             log("would-download", team, game.date, game.matchup, game.video_id)
             continue
-        if not download(game.video_id, dest, archive, cfg["PWHL_RATE"], run=run):
+        if not download(game.video_id, dest, archive, cfg["PWHL_RATE"], root / TEMP_DIR, run=run):
             log("fail", team, game.date, game.matchup, game.video_id)
             failed = True
         elif dest.exists():
