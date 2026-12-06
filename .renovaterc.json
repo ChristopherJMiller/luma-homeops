@@ -9,9 +9,11 @@
     ":rebaseStalePrs",
     ":automergeMinor",
     ":automergeDigest",
-    ":skipStatusChecks",
-    "group:allNonMajor"
+    ":skipStatusChecks"
   ],
+  "timezone": "America/Los_Angeles",
+  "automergeSchedule": ["* 9-16 * * 1-5"],
+  "osvVulnerabilityAlerts": true,
   "kubernetes": {
     "fileMatch": ["cluster/.+\\.yaml$"]
   },
@@ -35,6 +37,25 @@
       "matchUpdateTypes": ["minor", "major"],
       "automerge": false,
       "description": "Operators with upgrade/delete authority over cluster state: patch automerges, minor/major wait for a human (renovate-triage skill). rook-ceph sat 6 patches behind a CVE fix because this manager was off. patchbay (telephony-release): a chart bump recreates the PBX pod and drops calls in progress."
+    },
+    {
+      "matchManagers": ["helmv3"],
+      "matchPackageNames": ["argo-cd"],
+      "matchUpdateTypes": ["minor", "major"],
+      "automerge": false,
+      "description": "Argo CD (cluster/argo-cd/Chart.yaml dependency): the controller that syncs and prunes everything else, including itself. Same gate as the argocd-manager operators above; the helmv3 manager slipped past that rule, so a 3.5 -> 3.6 bump sat in the automergeable bundle (2026-12-05)."
+    },
+    {
+      "matchPackageNames": ["quay.io/ceph/ceph"],
+      "automerge": false,
+      "description": "The Ceph daemon image in the CephCluster and CephNFS specs. Even a patch bump rolls every mon, mgr and OSD on SMR disks; run it by hand with Ceph healthy and someone watching (CLAUDE.md S5/S7)."
+    },
+    {
+      "matchManagers": ["dockerfile"],
+      "matchPackageNames": ["registry.opensource.zalan.do/acid/logical-backup"],
+      "dependencyDashboardApproval": true,
+      "automerge": false,
+      "description": "images/logical-backup base, in lockstep with the postgres-operator release (v1.11.0). Its Dockerfile checksums upstream dump.sh, so a lone base bump fails the build until our dump.sh patch is re-ported. That red build held the whole non-major bundle (#2662) from 2026-09 to 2026-12. Raised only from the Dependency Dashboard, with the operator."
     },
     {
       "matchManagers": ["dockerfile"],
@@ -171,7 +192,7 @@
       "matchFileNames": ["cluster/applications/home-assistant-release.yaml"],
       "automerge": false,
       "groupName": "home-assistant components",
-      "description": "HA custom integrations/cards, in their own PR (in group:allNonMajor their automerge:false would block the whole bundle). A card bump must also move its ?v= resource in cluster/home-assistant/state/dashboards.yaml (hactl lint fails until it does); then hactl deploy + hactl apply."
+      "description": "HA custom integrations/cards, together in their own PR. A card bump must also move its ?v= resource in cluster/home-assistant/state/dashboards.yaml (hactl lint fails until it does); then hactl deploy + hactl apply."
     },
     {
       "matchPackageNames": ["ChristopherJMiller/HomeAssistantPlugin"],
@@ -208,7 +229,7 @@
       "groupName": "azure/ci terraform providers",
       "groupSlug": "azure-ci-providers",
       "automerge": false,
-      "description": "The paid-CI fence in azure/ci holds Policy, the dispatcher's role and service principal, the budgets, and the sweeper. A provider bump changes how terraform reads and writes the fence, and Chris's next plan runs it against live money controls. Never automerge: re-run scripts/test_azure_ci.py, static and with AZURE_CI_PLAN_JSON, before merging. Its own group, so the automerge: false doesn't hold up group:allNonMajor. Last in the list, so no later rule turns automerge back on."
+      "description": "The paid-CI fence in azure/ci holds Policy, the dispatcher's role and service principal, the budgets, and the sweeper. A provider bump changes how terraform reads and writes the fence, and Chris's next plan runs it against live money controls. Never automerge: re-run scripts/test_azure_ci.py, static and with AZURE_CI_PLAN_JSON, before merging. Its own group, so the providers move together. Last in the list, so no later rule turns automerge back on."
     }
   ],
   "customManagers": [
