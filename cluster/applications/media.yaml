@@ -19,7 +19,10 @@ spec:
       allowEmpty: true
     managedNamespaceMetadata:
       labels:
-        pod-security.kubernetes.io/enforce: privileged
+        # baseline since 2026-12-05: the privileged danuk/webdav chart was its only
+        # violator (mediadav.yaml replaced it). restic-plex adds DAC_OVERRIDE, which
+        # baseline allows. Admission blocks new pods only; running ones stay.
+        pod-security.kubernetes.io/enforce: baseline
     syncOptions:
       - CreateNamespace=true
       - PrunePropagationPolicy=foreground

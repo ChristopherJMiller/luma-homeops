@@ -1,0 +1,217 @@
+---
+# mediadav: WebDAV over the media library (mediadav.chrismiller.xyz), LAN only,
+# behind httpd basic auth (Secret webdav-media-pass, sealed in webdav.yaml).
+#
+# Replaced the danuk/webdav 0.0.7 chart on 2026-12-05 (security audit). The
+# chart ran the pod privileged with SYS_ADMIN and fsGroup 33, and its hard-coded
+# start command ran `chown -R www-data` over the whole mm-media volume on every
+# start, re-owning 3 TB on the SMR disks to uid 33. Here httpd runs as the media
+# user (1000) on :8080 with nothing to chown, a read-only root, and no
+# capabilities.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mediadav-httpd
+data:
+  httpd.conf: |
+    ServerRoot "/usr/local/apache2"
+    ServerName mediadav.chrismiller.xyz
+    Listen 8080
+    # Non-root: no User/Group switch, and every runtime file lives on /tmp.
+    PidFile /tmp/httpd.pid
+    DefaultRuntimeDir /tmp
+
+    LoadModule mpm_event_module modules/mod_mpm_event.so
+    LoadModule unixd_module modules/mod_unixd.so
+    LoadModule alias_module modules/mod_alias.so
+    LoadModule authn_core_module modules/mod_authn_core.so
+    LoadModule authn_file_module modules/mod_authn_file.so
+    LoadModule authz_core_module modules/mod_authz_core.so
+    LoadModule authz_user_module modules/mod_authz_user.so
+    LoadModule auth_basic_module modules/mod_auth_basic.so
+    LoadModule dav_module modules/mod_dav.so
+    LoadModule dav_fs_module modules/mod_dav_fs.so
+    LoadModule log_config_module modules/mod_log_config.so
+    LoadModule mime_module modules/mod_mime.so
+    LoadModule autoindex_module modules/mod_autoindex.so
+    LoadModule headers_module modules/mod_headers.so
+    LoadModule setenvif_module modules/mod_setenvif.so
+
+    ErrorLog /proc/self/fd/2
+    LogLevel warn
+    LogFormat "%h %l %u %t \"%r\" %>s %b" common
+    CustomLog /proc/self/fd/1 common
+
+    TypesConfig conf/mime.types
+    Include conf/extra/httpd-autoindex.conf
+    AddDefaultCharset UTF-8
+    IndexOptions Charset=UTF-8 NameWidth=*
+    Redirect gone /favicon.ico
+    RedirectMatch gone ^/apple-touch-icon
+
+    DavLockDB "/tmp/DavLock"
+    DocumentRoot "/usr/local/apache2/webdav"
+    <Directory />
+        Options FollowSymLinks
+        AllowOverride None
+        Require all denied
+    </Directory>
+    <Directory "/usr/local/apache2/webdav">
+        Dav On
+        Options Indexes FollowSymLinks
+        AllowOverride None
+        AuthType Basic
+        AuthName "Restricted area"
+        AuthUserFile /usr/local/apache2/htpasswd/password
+        Require valid-user
+    </Directory>
+
+    # TLS ends at Traefik: rewrite MOVE/COPY destinations to the scheme httpd sees.
+    RequestHeader edit Destination ^https http early
+    # No redirects on non-GET requests for slash-less directories (old clients).
+    BrowserMatch "Microsoft Data Access Internet Publishing Provider" redirect-carefully
+    BrowserMatch "MS FrontPage" redirect-carefully
+    BrowserMatch "^WebDrive" redirect-carefully
+    BrowserMatch "^WebDAVFS/1.[01234]" redirect-carefully
+    BrowserMatch "^gnome-vfs/1.0" redirect-carefully
+    BrowserMatch "^XML Spy" redirect-carefully
+    BrowserMatch "^Dreamweaver-WebDAV-SCM1" redirect-carefully
+    BrowserMatch " Konqueror/4" redirect-carefully
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mediadav
+  labels:
+    app.kubernetes.io/name: mediadav
+spec:
+  replicas: 1
+  # mm-media is RWO: never two pods on two nodes.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mediadav
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mediadav
+    spec:
+      # mm-media is RWO RBD: land on Plex's node, wherever that is.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: mm-plex
+              topologyKey: kubernetes.io/hostname
+      # No fsGroup: it would chown the whole volume on mount.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      enableServiceLinks: false
+      containers:
+        - name: httpd
+          image: httpd:2.4.71@sha256:eef26a140e2817b6d9fa9b9eba883eb79b5a40032ca988503c8f7e40f90d0959
+          # Not httpd-foreground: it removes a pid file under the read-only root.
+          command: ["httpd", "-DFOREGROUND"]
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: conf
+              mountPath: /usr/local/apache2/conf/httpd.conf
+              subPath: httpd.conf
+              readOnly: true
+            - name: htpasswd
+              mountPath: /usr/local/apache2/htpasswd
+              readOnly: true
+            - name: media
+              mountPath: /usr/local/apache2/webdav
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: conf
+          configMap:
+            name: mediadav-httpd
+        - name: htpasswd
+          secret:
+            secretName: webdav-media-pass
+        - name: media
+          persistentVolumeClaim:
+            claimName: mm-media
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mediadav
+  labels:
+    app.kubernetes.io/name: mediadav
+spec:
+  selector:
+    app.kubernetes.io/name: mediadav
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# LAN only (Chris, 2026-12-05): WebDAV clients cannot follow an SSO redirect,
+# so instead of a gate the edge refuses every source outside the LAN with a
+# 403. LAN clients that use this public name arrive through the router's NAT
+# reflection, masqueraded to 192.168.0.1; tailnet clients routed through the
+# router are SNATed the same way. Internet clients keep their own address
+# (port forwards don't SNAT, and Traefik's Service is externalTrafficPolicy
+# Local), so they never match.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: mediadav-lan-only
+spec:
+  ipAllowList:
+    sourceRange:
+      - 192.168.0.0/24
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mediadav
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: media-mediadav-lan-only@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: mediadav.chrismiller.xyz
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: mediadav
+                port:
+                  number: 80

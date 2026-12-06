@@ -32,7 +32,6 @@ resources:
   - rabbitmq-cluster-operator.yaml
   - media.yaml
   - mega-media-release.yaml
-  - media-webdav.yaml
   - family.yaml
   - archive.yaml
   - backups.yaml

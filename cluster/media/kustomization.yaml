@@ -23,7 +23,8 @@ resources:
   - ombi-ingress.yaml
   - ombi-exporter.yaml
   - maintainerr-ingress.yaml
-  - webdav.yaml
+  - webdav.yaml # htpasswd Secret webdav-media-pass, used by mediadav.yaml
+  - mediadav.yaml
   - spelunkr-iptv.yaml
   - pwhl-condensed.yaml
 # The hash suffix gives each script change a new ConfigMap name, so the
