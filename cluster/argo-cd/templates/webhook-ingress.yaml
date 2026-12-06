@@ -1,0 +1,21 @@
+# GitHub's push webhook, outside the admin SSO gate on the main Ingress (a
+# forward-auth redirect would answer GitHub with a login page). Exact path, so
+# only /api/webhook is public; Argo rejects payloads that fail the HMAC check
+# against configs.secret.githubSecret.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: argocd-webhook
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: ci.chrismiller.xyz
+      http:
+        paths:
+          - path: /api/webhook
+            pathType: Exact
+            backend:
+              service:
+                name: {{ .Release.Name }}-argocd-server
+                port:
+                  number: 443

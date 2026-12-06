@@ -173,13 +173,17 @@ first one that works.
 
 | Pattern | Apps | How |
 |---|---|---|
-| **Gate only** | the *arr stack, SABnzbd, share, mediadav | The app has no user model worth wiring, or a single shared login. oauth2-proxy is the whole story. |
+| **Gate only** | the *arr stack, SABnzbd, share | The app has no user model worth wiring, or a single shared login. oauth2-proxy is the whole story. |
+| **Gate + the app's own login** | Argo CD (`ci.`), Grafana (`dashboard.`) | Admin tier in front of the app's local admin login (2026-12-05 audit: both were public behind their own login alone). Argo's GitHub webhook, `/api/webhook`, has its own Exact-path Ingress outside the gate and is HMAC-checked against a shared secret (`cluster/argo-cd/github-webhook.secret.yaml`). |
 | **Gate + header SSO** | Ombi | oauth2-proxy's `X-Auth-Request-Email` (already in `authResponseHeaders` on both `*-auth` middlewares) *is* the login. Ombi's header auth resolves or creates the user from it. See `docs/ombi.md`. |
 | **Native OIDC, no gate** | Immich | The app is its own Dex client with its own user list and does the redirect itself. Necessary when a mobile app must authenticate — it cannot complete a forward-auth redirect. See `docs/immich.md`. |
 
-The middle pattern is the cheapest way to get per-person identity into an app
+`mediadav.` has no SSO gate: WebDAV clients cannot follow a login redirect.
+It is LAN-only instead (an `ipAllowList` on its Ingress), behind httpd basic auth (`cluster/media/mediadav.yaml`).
+
+The "Gate + header SSO" pattern is the cheapest way to get per-person identity into an app
 that has users but no OIDC support, and it costs the mobile apps: anything
-behind forward-auth is web-only. The third pattern is the escape hatch for when
+behind forward-auth is web-only. The "Native OIDC" pattern is the escape hatch for when
 that cost is unacceptable, and it means the app's own authorization — not an
 allowlist here — decides who gets in, so it needs its own answer to "who may
 register" (for Immich, `oauth.autoRegister: false`).

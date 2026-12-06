@@ -202,9 +202,14 @@ spec:
             userKey: admin-user
             passwordKey: admin-password
           envFromSecret: azure-monitor-credentials
+          # Admin SSO tier in front of Grafana's own login (security audit
+          # 2026-12-05: 12.3 is EOL with unauthenticated DoS and login-page
+          # CVEs). In-cluster consumers use the Service, not this host.
           ingress:
             enabled: true
             ingressClassName: traefik
+            annotations:
+              traefik.ingress.kubernetes.io/router.middlewares: oauth2-proxy-oauth2-admin-errors@kubernetescrd,oauth2-proxy-oauth2-admin-auth@kubernetescrd
             hosts:
               - dashboard.chrismiller.xyz
   destination:

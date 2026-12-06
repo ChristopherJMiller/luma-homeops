@@ -1,0 +1,16 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: argocd-webhook-github
+  namespace: argo-cd
+spec:
+  encryptedData:
+    secret: AgBoGv2bSKWXyUD7WqwjOG4NsbdShPhTXa7/UYxeCR7aqa4QoE6AOVSzFBjz40+lP5Um5fxKF/dCbNLJsWWONuU6MdEaJ/EwDb4bcBfaEYziPGxXIOr92ThsNq/xKQ+JwwrNzd+nOELb6M1m3cZycIqf2cqAjIWcJxye7RTQq2lsbDBRxT43/W3EOPmz5ap93oKonHriW7Yd1gpfFYDrjeD0qN6OgyYItABluzq3hQ+h5Zihkbd5zL46w7QeLRrh1CQEYOyErZs/6k8dlCfJsKqBXuOS8j13gZ8tQAUQQdzRs5i6RID1cPHYOs9sNaDQ9c/pT+WskNWd9ekpsHwHTIt5LgUgffcZm2TRysVzx32Lh3jHOFqoY5HZx1EGNgfZ4LO4/b1eKbMO8Lk1nQVWG67iYzSgdRszdi+Xf+8x3o/rijA68hyT42LFshtxRScRuxTusWEESKb1fM1AEFT5A/FY+gKA7yEgy8S08cCKfFVe07CCL+BBIEuehVhLJ97ccrQt88Vd0RSCcU+MlnL4WVHEPIac6l6xuTxg1gfqmRf7QD2cbQManiHAixhtlE0WhPCqg9otrZteLebum6mOA7Pfm/VEMDg5KcnnMRCJ/O9NB+4YC6bl+yNeD/jPxPfLQP0ZXzAPnQmsZ+p+8DtA2oWoBmWcShT1FH+gx5WgREF3vlf0VL1vO6rBlzPEhCOaCrpjRW5mqVdXqbc+VhVVDRkxm9Db98XQkhTCciWPFU3p4O5iw0f+Ke6bpQh8gkTG7W35N0kJt8crCTqJPTKF23qC
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: argocd
+      name: argocd-webhook-github
+      namespace: argo-cd
+    type: Opaque

@@ -1,0 +1,2 @@
+# git-crypt ciphertext as Argo's repo-server sees it; only the sealed sibling is rendered.
+*.secret.yaml

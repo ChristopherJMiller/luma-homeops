@@ -12,9 +12,11 @@ for h in $hosts; do
   # Fully-qualified if it carries one of our zone suffixes; bare names are
   # assumed to be chrismiller.xyz, which is where most hosts live.
   case $h in *.net|*.xyz|*.rs|*.art|*.page) fq=$h;; *) fq=$h.chrismiller.xyz;; esac
-  for path in / /share/ /connect /remoteDesktopGateway/ /metrics; do
+  for path in / /share/ /api/webhook /connect /remoteDesktopGateway/ /metrics; do
     case $path in
       /share/) [ "$fq" != share.chrismiller.xyz ] && continue ;;
+      # Argo CD's GitHub webhook: the one ci. path outside the admin SSO gate.
+      /api/webhook) [ "$fq" != ci.chrismiller.xyz ] && continue ;;
       # kvm-rdp gateway: only two Exact paths are routed; / and /metrics must 404.
       /connect|/remoteDesktopGateway/|/metrics) [ "$fq" != kvm.mac.luma.chrismiller.xyz ] && continue ;;
     esac

@@ -245,6 +245,8 @@ repos:
             |cluster/home-assistant/(packages|blueprints|dashboards|themes)/.*\.yaml
             # Vendored byte-identical from upstream v1.1.3; a test checks its sha256.
             |cluster/kube-network-policies/upstream-install\.yaml
+            # Helm templates are not YAML until rendered.
+            |cluster/[^/]+/templates/.*\.yaml
           )$
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.0.1

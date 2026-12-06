@@ -20,6 +20,12 @@ argo-cd:
       default:
         server: https://kubernetes.default.svc
         config: {}
+    secret:
+      # A $<secret>:<key> reference, not the secret: Argo resolves it from any
+      # Secret labelled app.kubernetes.io/part-of=argocd in this namespace. The
+      # value is in webhook/github-webhook.secret.yaml (sealed beside it) and
+      # in the GitHub hook on ChristopherJMiller/luma-homeops.
+      githubSecret: $argocd-webhook-github:secret
     cm:
       timeout.reconciliation: 180s
       timeout.hard.reconciliation: 300s
@@ -83,9 +89,16 @@ argo-cd:
         namespace: argo-cd
         selector:
           release: prometheus
+    # Admin SSO tier in front of Argo's own login (security audit 2026-12-05:
+    # local admin only, cluster-admin RBAC, public). The CLI is unaffected: it
+    # uses --core or a port-forward. GitHub's push webhook bypasses the gate on
+    # its own Exact-path Ingress (templates/webhook-ingress.yaml) and is
+    # verified by the shared secret below.
     ingress:
       enabled: true
       ingressClassName: traefik
+      annotations:
+        traefik.ingress.kubernetes.io/router.middlewares: oauth2-proxy-oauth2-admin-errors@kubernetescrd,oauth2-proxy-oauth2-admin-auth@kubernetescrd
   repoServer:
     # Fixed at 2, never 1: with 1 replica, pdb minAvailable: 1 would block
     # every drain.
