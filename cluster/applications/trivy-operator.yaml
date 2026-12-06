@@ -8,7 +8,7 @@ spec:
   project: default
   source:
     repoURL: https://aquasecurity.github.io/helm-charts/
-    targetRevision: 0.25.x
+    targetRevision: 0.38.1
     chart: trivy-operator
     helm:
       releaseName: trivy-operator
@@ -29,6 +29,12 @@ spec:
           # rescan wave can't saturate a node's disk.
           scanJobsRetryDelay: 1h
           scanJobsConcurrentLimit: 3
+          # SBOM reports are unused, and for big images (grampsweb) they and the
+          # full vulnerability lists overran the API server's 3 MiB object limit:
+          # the operator could never write the report, the finished job held its
+          # concurrency slot forever, and three such jobs stopped all scanning
+          # (0 VulnerabilityReports, found 2026-12-05).
+          sbomGenerationEnabled: false
         # Chart 0.25.0 reads only this top-level `resources` for the operator
         # (the old `operator.resources` block was dead config). Requests only: the
         # old 512Mi limit would OOM the operator (868 Mi max working set).
@@ -37,6 +43,9 @@ spec:
             cpu: 100m
             memory: 1088Mi
         trivy:
+          # Actionable findings only; also keeps each report under the 3 MiB limit.
+          severity: HIGH,CRITICAL
+          ignoreUnfixed: true
           resources:
             requests:
               cpu: 100m

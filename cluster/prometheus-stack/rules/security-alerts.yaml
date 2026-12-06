@@ -1,0 +1,47 @@
+---
+# In-cluster image scanning must fail loudly. On 2026-12-05 the Trivy Operator
+# had produced no VulnerabilityReports for weeks: three finished scan jobs whose
+# reports it could not write held all of its concurrency slots, and nothing
+# noticed (cluster/applications/trivy-operator.yaml).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: security-alerts
+  namespace: prometheus
+  labels:
+    release: prometheus
+spec:
+  groups:
+    - name: trivy-operator
+      rules:
+        - alert: TrivyNoVulnerabilityReports
+          # trivy_image_vulnerabilities has one series per scanned image and
+          # severity; none at all means no image has a report.
+          expr: |
+            up{job="trivy-operator", namespace="trivy-system"} == 1
+            unless on() count(trivy_image_vulnerabilities) > 0
+          for: 12h
+          labels:
+            severity: warning
+          annotations:
+            summary: Trivy Operator has no vulnerability reports
+            description: >-
+              The operator is up, but no image has a VulnerabilityReport.
+              Check `kubectl -n trivy-system get jobs` for finished scan jobs
+              that never clear, and the operator log for "Request entity too
+              large".
+        - alert: TrivyScanJobStuck
+          # Scan jobs time out after 5m (scanJobTimeout); one that still exists
+          # hours later is holding one of the 3 concurrency slots.
+          expr: |
+            max by (job_name) (time() - kube_job_created{namespace="trivy-system", job_name=~"scan-.+"}) > 6 * 3600
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Trivy scan job {{ $labels.job_name }} is stuck"
+            description: >-
+              trivy-system/{{ $labels.job_name }} is over 6h old. The operator
+              keeps a job until it has written its report, so a stuck job
+              blocks one of the 3 scan slots. Read the operator log for the
+              job, fix the cause, then delete the job.
