@@ -75,9 +75,12 @@
         - set firewall ipv4 name VyOS_MANAGEMENT rule 20 recent count '4'
         - set firewall ipv4 name VyOS_MANAGEMENT rule 20 recent time 'minute'
         - set firewall ipv4 name VyOS_MANAGEMENT rule 20 state 'new'
-        - set firewall ipv4 name VyOS_MANAGEMENT rule 21 action 'accept'
-        - set firewall ipv4 name VyOS_MANAGEMENT rule 21 inbound-interface group 'WAN'
-        - set firewall ipv4 name VyOS_MANAGEMENT rule 21 state 'new'
+      # Rule 21 accepted new WAN SSH to the router itself. It never matched,
+      # because NAT sends all WAN :22 to Forgejo (.6), but dropping that DNAT
+      # would have opened router sshd to the internet. Removed 2026-12-05
+      # (security audit): router sshd is LAN + tailnet only, so WAN SSH now
+      # falls through to the input default drop.
+        - delete firewall ipv4 name VyOS_MANAGEMENT rule 21
       save: false
     tags: [firewall, chains]
 

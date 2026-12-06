@@ -45,6 +45,12 @@
         - "set interfaces ethernet {{ networks.wan.interface }} offload gso"
         - "set interfaces ethernet {{ networks.wan.interface }} offload sg"
         - "set interfaces ethernet {{ networks.wan.interface }} offload tso"
+      # No IPv6 on the WAN either (security audit 2026-12-05). The ISP gives no
+      # IPv6 and there is no IPv6 firewall, so eth0's link-local address only
+      # exposed everything listening on :: (sshd, z2m's frontend on 8585) to
+      # every host on the ISP's shared segment. If the ISP turns IPv6 on, add an
+      # `firewall ipv6` input/forward ruleset before removing this line.
+        - "set interfaces ethernet {{ networks.wan.interface }} ipv6 address no-default-link-local"
       # Switch out-of-band link. No IPv6: there is no IPv6 firewall, and a
       # link-local address would expose everything listening on :: to the switch.
         - "set interfaces ethernet {{ networks.switch_oob.interface }} hw-id '{{ networks.switch_oob.hw_id }}'"
