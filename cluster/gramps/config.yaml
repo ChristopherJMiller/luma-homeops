@@ -47,6 +47,11 @@ data:
   AWS_ENDPOINT_URL: https://s3.us-west-004.backblazeb2.com
   AWS_DEFAULT_REGION: us-west-004
 
+  # Thumbnails kept on the gramps-cache volume. Upstream caps this at 1000, fewer
+  # than the media objects here, and a dropped thumbnail means downloading the
+  # original from B2 again. About 50 KB each, so 10000 is roughly 500 MB of 10Gi.
+  GRAMPSWEB_THUMBNAIL_CACHE_CONFIG__CACHE_THRESHOLD: "10000"
+
   # Celery broker/results + rate-limit storage. Separate valkey DBs so a
   # rate-limit flush cannot drop queued tasks.
   GRAMPSWEB_CELERY_CONFIG__broker_url: redis://valkey:6379/0
