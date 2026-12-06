@@ -81,13 +81,13 @@ spec:
             main:
               containers:
                 main:
-                  # Chart 0.12.0 defaults to app v2.6.3; v3.2.2 is current.
+                  # Chart 0.12.0 defaults to app v2.6.3; v3.4.2 is current (2026-12-05: fixes the SVG/ImageMagick RCE GHSA-q89f-h332-8q2h; migrations are forward-only, so dump first).
                   # Pinned here rather than waiting for a chart release —
                   # 3.x is also where VectorChord became mandatory, which this
                   # cluster already satisfies.
                   image:
                     repository: ghcr.io/immich-app/immich-server
-                    tag: v3.2.2@sha256:79cc1623323d5894922686d8743b4780181428f98eecbfb58ce12c41ef02d1ea
+                    tag: v3.4.2@sha256:fc880c1bf665b4aab1e74c15e56ab871225989cd546536e6b77e771869af06bd
                   resources:
                     requests:
                       cpu: 100m
@@ -159,7 +159,7 @@ spec:
                 main:
                   image:
                     repository: ghcr.io/immich-app/immich-machine-learning
-                    tag: v3.2.2@sha256:60dfcf266a9ef3b7376f5678e8c980d4fb61db5fc48c078fe8a326ab1535d60d
+                    tag: v3.4.2@sha256:739405742a79bd7447227c553bb62ed5491aa36acf00bc667af7f9c93b6fae91
                   env:
                     # Same trap as ffmpeg on the server, one layer down.
                     # ONNX Runtime and OpenMP both autosize their thread pools

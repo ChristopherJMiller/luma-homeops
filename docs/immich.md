@@ -336,6 +336,6 @@ a cluster that pulls on every cold start.
 | `nginx`, `postgres` | `public.ecr.aws/docker/library/*` — ECR Public mirrors Docker Official Images, so it is a drop-in |
 
 All pinned by digest. The chart's default `image.tag` is overridden for both
-Immich components: chart 0.12.0 still ships app v2.6.3 while v3.2.2 is
+Immich components: chart 0.12.0 still ships app v2.6.3 while v3.4.2 is
 current, and waiting for a chart release is not a reason to run a year-old
 app. Re-check the VectorChord/pgvector ranges above when bumping.
