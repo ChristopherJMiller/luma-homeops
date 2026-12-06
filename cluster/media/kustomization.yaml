@@ -25,6 +25,13 @@ resources:
   - maintainerr-ingress.yaml
   - webdav.yaml
   - spelunkr-iptv.yaml
+  - pwhl-condensed.yaml
+# The hash suffix gives each script change a new ConfigMap name, so the
+# CronJob's next run picks it up.
+configMapGenerator:
+  - name: pwhl-condensed-script
+    files:
+      - pwhl_condensed.py=pwhl-condensed/pwhl_condensed.py
 patches:
   - target: {kind: SealedSecret, name: patroni-restapi}
     patch: |- # fail-closed dependency of every Spilo pod (D7): never prune it

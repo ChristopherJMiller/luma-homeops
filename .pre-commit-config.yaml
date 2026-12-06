@@ -49,6 +49,16 @@ repos:
         entry: python -m pytest -q -p no:cacheprovider scripts/test_netpol_manifests.py
         pass_filenames: false
         files: ^(cluster/.*|router/ansible/group_vars/vyos_routers\.yml|tools/bmcctl/src/bmcctl/nodes\.py|scripts/test_netpol_manifests\.py|\.renovaterc\.json|\.pre-commit-config\.yaml)$
+      # PWHL condensed games into Plex: the script's selection rules and the
+      # CronJob's fixed values (image pin, uid 1000 and no fsGroup on the SMR
+      # volume, Plex's node, the Plex token secret)
+      # (docs/superpowers/specs/2026-12-05-pwhl-condensed-games-design.md).
+      - id: pwhl-condensed
+        name: PWHL condensed-games script and CronJob tests
+        language: system
+        entry: python -m pytest -q -p no:cacheprovider scripts/test_pwhl_condensed.py
+        pass_filenames: false
+        files: ^(cluster/media/pwhl-condensed.*|cluster/media/kustomization\.yaml|scripts/test_pwhl_condensed\.py)$
       # Realliance Pages' fixed values: the git-pages 0.10.1 pin and config (128 MB
       # cap, proxy not caddy, header allowlist), pod hardening for PodSecurity
       # restricted, the relay's env, monitors and alerts, Renovate rules, and the

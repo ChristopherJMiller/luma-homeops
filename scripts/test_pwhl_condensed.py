@@ -346,3 +346,51 @@ def test_fix_titles_unmatches_and_sets_titles(tmp_path):
     assert puts.count("/library/metadata/77/unmatch") == 1
     assert any(p.startswith("/library/sections/2/all?type=4&id=1&title.value=Toronto%20Sceptres%20at%20Ottawa%20Charge&title.locked=1") for p in puts)
     assert not any("id=2&" in p or "id=3&" in p for p in puts)
+
+
+# --- Task 3: manifests ---------------------------------------------------------
+
+import functools
+import shutil
+
+import yaml
+
+IMAGE = "ghcr.io/jauderho/yt-dlp:2026.11.23@sha256:21ac9f76b462ffa6221eb8bf97e8ef5e690a88a4f5d1c42b1bfc3427a17d97eb"
+
+
+@functools.cache
+def rendered():
+    argv = ["kustomize", "build"] if shutil.which("kustomize") else ["kubectl", "kustomize"]
+    out = subprocess.run(argv + [str(ROOT / "cluster/media")], capture_output=True, text=True, check=True).stdout
+    return [d for d in yaml.safe_load_all(out) if d]
+
+
+def find(kind, name_prefix):
+    return next(d for d in rendered() if d["kind"] == kind and d["metadata"]["name"].startswith(name_prefix))
+
+
+def test_cronjob_shape():
+    cj = find("CronJob", "pwhl-condensed")
+    assert cj["spec"]["schedule"] == "0 5 * * *" and cj["spec"]["timeZone"] == "America/Los_Angeles"
+    assert cj["spec"]["concurrencyPolicy"] == "Forbid"
+    assert cj["spec"]["jobTemplate"]["spec"]["backoffLimit"] == 0  # a retry would re-download
+    pod = cj["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    c = pod["containers"][0]
+    assert c["image"] == IMAGE
+    assert c["command"] == ["python3", "/app/pwhl_condensed.py"]
+    assert pod["securityContext"]["runAsUser"] == 1000 and pod["securityContext"]["runAsGroup"] == 1000
+    assert "fsGroup" not in pod["securityContext"]  # never chown the 3 TB SMR volume
+    term = pod["affinity"]["podAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0]
+    assert term["labelSelector"]["matchLabels"] == {"app.kubernetes.io/name": "mm-plex"}
+    assert term["topologyKey"] == "kubernetes.io/hostname"
+    claims = {v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"] if "persistentVolumeClaim" in v}
+    assert claims == {"mm-media"}
+    tok = next(e for e in c["env"] if e["name"] == "PLEX_TOKEN")["valueFrom"]["secretKeyRef"]
+    assert tok == {"name": "ombi-bootstrap", "key": "plex-token"}
+    script_vol = next(v for v in pod["volumes"] if "configMap" in v)
+    assert script_vol["configMap"]["name"].startswith("pwhl-condensed-script-")  # generator hash applied
+
+
+def test_configmap_carries_script():
+    cm = find("ConfigMap", "pwhl-condensed-script-")
+    assert cm["data"]["pwhl_condensed.py"] == SCRIPT.read_text()

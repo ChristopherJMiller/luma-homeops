@@ -1,0 +1,91 @@
+---
+# Nightly: PWHL condensed games from the league's YouTube channel into Plex —
+# every Toronto Sceptres game, plus the Seattle Torrent games the OTA DVR
+# rule missed. Script: pwhl-condensed/pwhl_condensed.py (tests:
+# scripts/test_pwhl_condensed.py). Spec:
+# docs/superpowers/specs/2026-12-05-pwhl-condensed-games-design.md.
+# mm-media is RWO, so podAffinity puts this on Plex's node. No fsGroup on
+# purpose: it would chown the whole 3 TB SMR volume on every mount; the pod
+# runs as 1000:1000, which already owns /data/tvshows.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pwhl-condensed
+  namespace: media
+  labels:
+    app.kubernetes.io/name: pwhl-condensed
+spec:
+  schedule: "0 5 * * *"
+  timeZone: America/Los_Angeles
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 0 # a retry would re-download; tomorrow's run picks up anything missed
+      activeDeadlineSeconds: 7200
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: pwhl-condensed
+        spec:
+          restartPolicy: Never
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: mm-plex
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: pwhl-condensed
+              image: ghcr.io/jauderho/yt-dlp:2026.11.23@sha256:21ac9f76b462ffa6221eb8bf97e8ef5e690a88a4f5d1c42b1bfc3427a17d97eb
+              command: ["python3", "/app/pwhl_condensed.py"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: XDG_CACHE_HOME
+                  value: /tmp/cache
+                - name: DENO_DIR
+                  value: /tmp/deno
+                - name: PLEX_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: ombi-bootstrap
+                      key: plex-token
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 1Gi
+              volumeMounts:
+                - name: media
+                  mountPath: /data
+                - name: script
+                  mountPath: /app
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: media
+              persistentVolumeClaim:
+                claimName: mm-media
+            - name: script
+              configMap:
+                name: pwhl-condensed-script
+            - name: tmp
+              emptyDir:
+                sizeLimit: 2Gi
