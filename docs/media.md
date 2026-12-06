@@ -108,8 +108,8 @@ exported as YAML (`/api/rules/yaml/encode`).
 Recording rules (Live TV): "All Seattle Seahawks Events", "All Florida Events",
 "All Seattle Kraken Events", "All Seattle Torrent Events" (team rules, type 15;
 Torrent is rule 21, made 2026-12-05). Torrent games air over the air on FOX 13+
-(KZJO 22.1), KONG (16.1) and ION (33.1). Games that only stream on YouTube
-can't be recorded. Team rules carry no
+(KZJO 22.1), KONG (16.1) and ION (33.1). The DVR can't record games that only
+stream on YouTube. Team rules carry no
 retention of their own (the API rejects it) — recordings are filed as episodes
 of the league show, so retention lives on the **show** (Plex › show › Edit ›
 Advanced): `NFL Football` and `NHL Hockey` are set to *Keep: 3 latest* and
