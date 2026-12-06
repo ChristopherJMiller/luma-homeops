@@ -79,13 +79,24 @@ TALOSCONFIG=nodes/talosconfig talosctl -n "$NODE_IP" image pull "$NEW_INSTALLER"
 
 # Trigger the upgrade. Reboot is implicit (there is no --reboot flag);
 # machine config is preserved by default (--preserve is deprecated since 1.13).
+# --legacy: a talosctl >= 1.13 client sends upgrades through LifecycleService,
+#   which servers older than 1.13 lack. Pass it until the nodes are on 1.13.
+# --reboot-mode powercycle: REQUIRED on middle. A kexec reboot leaves the
+#   RX 580 off the PCI bus (2026-12-05), so Plex cannot start.
 TALOSCONFIG=nodes/talosconfig talosctl upgrade \
-  -n "$NODE_IP" \
+  -n "$NODE_IP" -e <another node's IP> \
   --image "$NEW_INSTALLER" \
+  --legacy \
   --wait
 ```
 
 Talos will auto-cordon, drain, install, reboot, rejoin, uncordon. Refuses if quorum would break.
+
+**Per-node prep** (2026-12-05 hop):
+- Point kubectl at another node's IP, not the VIP or the node going down.
+- `patronictl switchover` every primary off the node, only onto a replica that is streaming at lag 0. A demoted member that logs `data directory … has invalid permissions` recovers when its pod restarts (the drain does that).
+- If the node leads etcd, run `talosctl etcd forfeit-leadership` on it.
+- Expect Pending pods while the node is down: the other two nodes sit at about 99% of memory requests, and a single-instance DB (acid-ha) can wait about 5 min.
 
 ### Wait + verify, per node
 
@@ -97,8 +108,10 @@ Use `Monitor` (or background bash) — **don't** busy-loop:
 4. **etcd member**: `talosctl -n $NODE_IP service etcd` is Running/Healthy
 5. **Pods back**: `kubectl get pods -A -o wide --field-selector spec.nodeName=<name>` — count matches pre-upgrade, none Pending
 6. **Ceph settles**: `ceph -s` returns to its prior baseline. For `middle` specifically, both osd.4 and osd.6 must be `up` and any PGs that were `degraded` during the reboot must be back to clean.
+7. **middle only, GPU**: `kubectl get node middle -o jsonpath='{.status.allocatable.amd\.com/gpu}'` must be ≥ 1. If it reads 0 and dmesg has no `0000:10:00.0`, the card is off the bus, so power-cycle (`talosctl reboot --mode powercycle`). Meanwhile Plex (`nodeName: middle`) spins about 8 Failed pods/s. Contain it by annotating the Application `mega-media-release` with `argocd.argoproj.io/skip-reconcile=true`, then `scale deploy/mm-plex --replicas=0`, then deleting the Failed pods. Remove the annotation once the GPU is back.
+8. **SSD-partition OSDs** (osd.1/7/8 on `/dev/sda2`): one crashlooped with `Permission denied` because `/dev/sda2` came back `root:root` after boot. Check it with `talosctl list -l /dev`; it should be 167:167. Restarting the OSD pod re-runs the chown. That is a rook-namespace delete, so ask first (S4).
 
-Only after all 6 pass: proceed to the next node.
+Only after every check passes: proceed to the next node.
 
 If any of these fails for > 15 min, stop and surface.
 
@@ -129,7 +142,7 @@ This upgrades apiserver, controller-manager, scheduler, proxy, kubelet, coredns 
 ## Hop-specific hazards (researched 2026-07, Talos 1.9→1.13)
 
 - **1.8→1.9**: amdgpu moved from base image to extension; factory auto-migrates our schematic, but verify `middle`'s GPU (`get extensions` + dmesg) after the hop.
-- **1.10→1.11**: **etcd 3.5→3.6 major bump** rides along. Mandatory fresh etcd snapshot before node 1; scrutinize etcd health between every node.
+- **1.10→1.11**: **etcd 3.5→3.6 major bump** rides along. Mandatory fresh etcd snapshot before node 1; scrutinize etcd health between every node. **DONE 2026-12-05 on v1.11.6.** 1.11.0–1.11.5 rewrite the UEFI boot order, and all three nodes boot UEFI. etcd went from 3.5.26 to 3.6.5, with storage version 3.6.0 once the third member moved. During bottom's drain, Rook also failed over mon `v` to a new mon `w` on middle, which caused no harm.
 - **1.11→1.12**: kernel 6.12→6.18 (watch amdgpu + SATA controllers on middle), `module.sig_enforce=1`, stricter KSPP sysctls. `.machine.registries` (our docker.io pull-through mirror) deprecated — still works, migrate to `RegistryMirrorConfig` doc later.
 - **1.13**: use the latest patch (≥1.13.3) — 1.13.2 had a k8s-1.36 scheduler-config rendering bug (siderolabs/talos#13350). Use a talosctl ≥1.13 client.
 - **k8s must reach 1.31 before Talos 1.13** (its minimum). Full sequence: Talos 1.9 → 1.10 → k8s 1.31 → 1.32 → 1.33 → Talos 1.11 → k8s 1.34 → Talos 1.12 → 1.13 → k8s 1.35 → 1.36.
