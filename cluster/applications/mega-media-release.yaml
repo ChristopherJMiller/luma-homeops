@@ -162,7 +162,13 @@ spec:
               mountPath: /family
               readOnly: true
         sabnzbd:
-          tag: release-28cfd5e
+          # 5.1.3 (was 4.5.0 at release-28cfd5e): a crafted PAR2 inside a
+          # download could traverse paths into a pickle RCE (GHSA-75g3-96fr-7p2r,
+          # GHSA-mjwj-v5mr-cmcg), and the SSO gate can't stop content. Upgrade
+          # only: 4.5 can't read 5.x's postproc3.sab. GHSA-m524-v3qr-wf4r (7z
+          # argument injection) stays open until 5.2.0. Pin the release-<sha>
+          # tag: hotio rebuilds release-X.Y.Z and moves its digest.
+          tag: release-db3b1f9@sha256:723e255d6b40a2314874f86dba5cff220bf67fc7f8e2c97651b617a9c4fdc3f8
           # New episodes/movies (aired in the last 14 days) jump the queue at
           # High; backlog keeps the category default. Faster time-to-watch
           # without touching bandwidth.
