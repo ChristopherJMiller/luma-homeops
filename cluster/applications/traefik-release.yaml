@@ -13,6 +13,13 @@ spec:
     helm:
       releaseName: traefik
       valuesObject:
+        # v3.7.14 (chart 41.7.1's appVersion) leaks a transport per request
+        # carrying an NTLM/Negotiate Authorization header, an unauthenticated
+        # memory and FD exhaustion (GHSA-xv5x-242w-7hf7; security audit
+        # 2026-12-05). Patch-only pin on the 41.x chart; delete it when the
+        # chart reaches 42.4.3+ (appVersion v3.7.20), via #2733's successor.
+        image:
+          tag: v3.7.20@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28
         deployment:
           kind: Deployment
           replicas: 2
