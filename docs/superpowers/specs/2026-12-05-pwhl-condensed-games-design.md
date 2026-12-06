@@ -68,13 +68,17 @@ channel, titled like `PWHL: Seattle Torrent at Montréal Victoire | March 19,
   - A game involving the Torrent, the two Sceptres–Torrent games included:
     download only if the Plex TV library (section 2) has no `PWHL Hockey`
     episode with that air date. Plex's API answers that, and any recording
-    counts, partial or not.
-- **Where it lands.** Files go to its own show folder under `/data/tvshows`,
-  separate from the DVR's `PWHL Hockey (2024)` show. If the two shared a
-  folder, the DVR show's "keep 3" setting would cover both kinds of game, and
-  two games on the same date would confuse Plex's date matching. Name files
-  by date and matchup, so Plex sorts them by date and the title says who
-  played.
+    counts, partial or not. Plex's watch history also counts, because a
+    recording that was watched and then deleted by the show's retention
+    must not come back as a condensed game.
+- **Where it lands.** Each team gets its own show folder under
+  `/data/tvshows` (`PWHL Condensed - <team>`), separate from the DVR's
+  `PWHL Hockey (2024)` show. Plex merges two date-named files with the same
+  date in one show into a single episode, so the teams can't share a show.
+  The DVR show's "keep 3" setting would also cover both kinds of game. Name
+  files by date and matchup, so Plex sorts them by date and the title says
+  who played. (Planning changed this from one shared show to one per team,
+  on 2026-12-05.)
 - **Idempotent.** yt-dlp's `--download-archive` file lives on the volume.
 - **Retention in the script.** Keep the newest 5 condensed games per team,
   delete older ones, then ask Plex to rescan that folder.
