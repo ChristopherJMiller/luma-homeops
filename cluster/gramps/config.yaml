@@ -113,3 +113,17 @@ data:
   # kubelet keeps it current — adding a relative takes effect without a restart.
   GRAMPSWEB_OIDC_NEW_USER_ROLE: "3"
   GRAMPSWEB_OIDC_NEW_USER_ROLE_EMAILS_FILE: /etc/gramps/new-user-emails/emails
+
+  # Signing in with an e-mailed code, on our login page (images/grampsweb,
+  # family_signin). Our own SMTP settings rather than Gramps' EMAIL_*, because
+  # setting those also switches on its public "Lost password?" mails. The password
+  # is in gramps-resend. Codes live in their own valkey DB and last 10 minutes, so
+  # losing them in a restart only costs someone a "Send another code".
+  GRAMPSWEB_SIGNIN_REDIS_URI: redis://valkey:6379/2
+  GRAMPSWEB_SIGNIN_SMTP_HOST: smtp.resend.com
+  GRAMPSWEB_SIGNIN_SMTP_PORT: "465"
+  GRAMPSWEB_SIGNIN_SMTP_USER: resend
+  GRAMPSWEB_SIGNIN_FROM: Our Family Tree <family@werethemille.rs>
+  GRAMPSWEB_SIGNIN_REPLY_TO: support@chrismiller.xyz
+  # Extended family, who may look but not edit: cluster/gramps/viewer-emails.secret.yaml.
+  GRAMPSWEB_SIGNIN_VIEWER_EMAILS_FILE: /etc/gramps/viewer-emails/emails
