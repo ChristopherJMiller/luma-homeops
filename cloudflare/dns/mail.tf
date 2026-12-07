@@ -90,3 +90,47 @@ resource "cloudflare_dns_record" "google_site_verification" {
   ttl     = 1
   comment = "Google Search Console domain property; gates OAuth consent-screen branding."
 }
+
+# -------------------------------------------- werethemille.rs: Resend (send only)
+#
+# The family tree's sign-in codes, from family@werethemille.rs (docs/gramps.md).
+# Resend rather than Fastmail because Fastmail's terms forbid programmatically
+# generated mail to outside addresses. Nothing receives mail here: there is no
+# MX at the apex, and the codes carry a Reply-To on chrismiller.xyz.
+#
+# Values are Resend's, from its dashboard for this domain (2026-12-07). The two
+# CNAMEs delegate only their own names: each target serves SPF and a bounce MX.
+
+locals {
+  wm_zone = local.zones["werethemille.rs"].id
+}
+
+resource "cloudflare_dns_record" "wm_resend_dkim" {
+  zone_id = local.wm_zone
+  name    = "resend._domainkey.werethemille.rs"
+  type    = "TXT"
+  content = "\"p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDvEZ6YpeJiyR7AUSebE+gkGVlR1IE1us4sfg5FNgdFhHbn74hsobV91ftpaw85JVfUfjPHrXdbqQ9gYOUwb3hj/ErIdv6NbnJgJKouh4GJUrshb+UlhBnKrxIbgNGcFbWvUfII2etj0tu+vZBTyC6bgRvilBbAoWnyAQ1rX3KZGwIDAQAB\""
+  ttl     = 1
+  comment = "Resend DKIM public key."
+}
+
+resource "cloudflare_dns_record" "wm_resend_return_path" {
+  for_each = toset(["send", "rsend"])
+
+  zone_id = local.wm_zone
+  name    = "${each.key}.werethemille.rs"
+  type    = "CNAME"
+  content = "${each.key}.forge.rmta.net"
+  proxied = false # never true: mail servers read MX and TXT through it
+  ttl     = 1
+  comment = "Resend SPF and bounces. Must stay DNS-only."
+}
+
+resource "cloudflare_dns_record" "wm_dmarc" {
+  zone_id = local.wm_zone
+  name    = "_dmarc.werethemille.rs"
+  type    = "TXT"
+  content = "\"v=DMARC1; p=none;\""
+  ttl     = 1
+  comment = "p=none while Resend sending is new; tighten once codes are landing."
+}
