@@ -58,7 +58,7 @@ Reference as `<namespace>-<name>@kubernetescrd`, comma-separated, in `traefik.in
 
 | Middleware | Lives in | Use for |
 |---|---|---|
-| `oauth2-proxy-oauth2-<tier>-errors`, `oauth2-proxy-oauth2-<tier>-auth` | `cluster/oauth2-proxy/middlewares.yaml` | Gate behind SSO (Google). ALWAYS reference **both**, errors first — reversed gives a bare 401 instead of a login redirect. Tiers: `admin` (you), `friends` (relatives plus friends; Ombi only). The family tier is `oauth2-family-rs-*`, for `werethemille.rs` hosts only. See `docs/auth.md`. |
+| `oauth2-proxy-oauth2-<tier>-errors`, `oauth2-proxy-oauth2-<tier>-auth` | `cluster/oauth2-proxy/middlewares.yaml` | Gate behind SSO (Google). ALWAYS reference **both**, errors first — reversed gives a bare 401 instead of a login redirect. Tiers: `admin` (you), `friends` (relatives plus friends; Ombi only). The family tier, `oauth2-family-rs-*`, gates nothing since 2026-12-07: `family.werethemille.rs` checks its own list (`docs/gramps.md`). See `docs/auth.md`. |
 | `traefik-strip-csp` | `cluster/traefik/middlewares.yaml` (ns traefik) | Apps whose own CSP breaks behind a proxy (the *arr stack, HA, plex). |
 | `chrismillerxyz-cors` | `cluster/traefik/middlewares-extra.yaml` | The static site; mirrors nginx `enable-cors`. |
 | `realliance-net-set-csp` | `cluster/traefik/middlewares-extra.yaml` | Sets a strict CSP on realliance.net. |

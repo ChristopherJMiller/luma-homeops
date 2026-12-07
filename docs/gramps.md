@@ -8,8 +8,8 @@ surprises cost an outage or a security hole to find, so this file leads with the
 decisions and their reasons rather than a feature tour.
 
 ```
-browser ─▶ Traefik ─▶ oauth2-proxy-family-rs ─▶ grampsweb ─▶ Dex ─┬─▶ Google
-            (family.werethemille.rs)              │               └─▶ Microsoft
+browser ─▶ Traefik ─▶ grampsweb ──┬─▶ e-mailed code (Resend)
+  (family.werethemille.rs)        └─▶ Dex ─▶ Google / Microsoft
                                                   │
 desktop Gramps ──(username+password, /api)────────┤   tree data ──▶ Postgres (acid-gramps)
                                                   │   media ──────▶ B2  s3://galaxy-family/gramps
@@ -20,7 +20,7 @@ AI client ─▶ Traefik ─▶ mcp-jwt-auth ─▶ mcp-gateway ─▶ gramps-mc
 | Piece | Where | Notes |
 |---|---|---|
 | App | `cluster/gramps/` | web + celery + valkey, Argo app `gramps` |
-| App image | `images/grampsweb/` | upstream, plus a patch that creates a listed family address as an editor on first login (and a backport of upstream's own fix for the 500 it otherwise causes) |
+| App image | `images/grampsweb/` | upstream, plus family sign-in: e-mailed codes, our login page, and the lists that decide who gets in (see *Signing in*) |
 | Tree data, users, search index | `acid-gramps` (Zalando, PG 16) | 7th postgres cluster; stock Spilo |
 | Media | B2 `galaxy-family/gramps/` | shares the family bucket and its key |
 | Tree directory | CephFS 1Gi RWX | metadata only — `name.txt`, backend marker, lock |
@@ -68,54 +68,54 @@ finds nothing and the API returns a bare `500 "Import failed"` with the real cau
 only in the celery log. `run_import` swallows plugin failures into that generic
 500 — **so always read the celery log, not the response.**
 
-## Who gets in
+## Signing in
 
-Three independent layers, because each answers a different question:
+People land on our own login page. They type an e-mail address and get a 6-digit
+code, or press Google or Microsoft, which go through Dex. Two lists decide who may
+sign in, and they are checked at **every** sign-in, whichever way it is done:
 
-| Layer | Question | Where |
+| List | A new account is | It also opens |
 |---|---|---|
-| oauth2-proxy `family-rs` | may this person reach the site at all? | Ingress annotations |
-| `OIDC_NEW_USER_ROLE` + its list | should a brand-new account be live or pending? | `cluster/gramps/new-user-emails.secret.yaml` |
-| Gramps Web's own users | what may they do once inside? | roles, below |
+| `cluster/oauth2-proxy/emails-family.secret.yaml` (close family) | an editor | Ombi and the MCP endpoint |
+| `cluster/gramps/viewer-emails.secret.yaml` (extended family) | a guest: look only, no private records | nothing |
 
-The edge gate exists because **Dex does not filter** — no `hostedDomains`, no
-allowlist; it brokers Google and Microsoft and will authenticate anyone. The
-allowlist is `cluster/oauth2-proxy/emails-family.secret.yaml`, and
-`oauth2-proxy-family-rs` is a *second instance* of the family tier purely because
-a cookie cannot cross registrable domains (see `docs/auth.md`). Same list, same
-Dex client; only the cookie name and domain differ.
+**Our image is the only thing that keeps strangers out.** Dex does not filter: it
+brokers Google and Microsoft and will authenticate anyone. Until 2026-12-07 an
+oauth2-proxy stood in front as well; it came off because it made everyone sign in
+twice, again every week. So the check is the `require_listed` hunk in
+`oidc-new-user-role.patch`: the build fails if the hunk does not apply, and CI's
+`smoke_test.py` asserts that a stranger is refused. Every doubtful case is a
+refusal: an unreadable list, an address the provider calls unverified, a role
+above editor.
 
-The middle layer reads a **generated copy** of that same list, in the `gramps`
-namespace. The copy exists because a Secret cannot be mounted across namespaces,
-and it is a separate check rather than a restatement of the edge gate because a
-role granted with no human in the loop should not rest on one middleware
-annotation: if `auth` ever came off `/api/oidc`, granting editor to whoever asked
-is the failure mode, and that is precisely how the MCP endpoint was world-readable
-for a day on 2026-09-26. Only the oauth2-proxy file is ever edited;
-`scripts/mirror-family-list.sh` derives the other on commit, so there is still one
-list in the sense that matters.
+The tree itself is read through `/api`, which was never behind oauth2-proxy,
+because desktop sync logs in there with a username and password.
 
-Nobody is *told* about a pending account, by the way: `send_email_new_user` fires
-and fails, because no `EMAIL_HOST` is configured and it falls back to
-`localhost:465` → `ConnectionRefused` in the celery log. With the list doing the
-promoting that matters less than it did, but a stranger who signs in is invisible
-until someone reads the user table.
+### How it is built
 
-The host splits three ways, and each split is load-bearing:
+Not a fork. All of it is in `images/grampsweb/`:
 
-| Path | Gated | Why |
-|---|---|---|
-| `/` | errors + auth | the app; browsers, so a redirect is right |
-| `/api` | **no** | desktop sync authenticates here with username+password |
-| `/api/oidc` | auth only | account creation happens here; browser-only |
-| `/oauth2` | no | the sign-in dance itself |
+- `family_signin/` is a Python add-on that gunicorn loads around Gramps. Its
+  endpoints are `/api/signin/{code,verify,with/<connector>}`.
+- `signin/` is the login page. The Dockerfile appends it to the frontend's
+  `config.js`, which runs before the app and swaps our element in for
+  `grampsjs-login`. If upstream renames that element the build fails.
+  `preview.html` shows the page without a server.
+- **`/login?password` is the stock login page**, for accounts that are not a
+  person's e-mail address.
 
-`/api` must stay open or sync breaks: `errors` matches on status code and would
-rewrite the sync addon's own 401 into a cross-origin redirect to Dex that a
-non-browser client cannot follow. `/api/oidc` is gated anyway because that is
-where an account gets *created* — and `auth` without `errors`, because the login
-page fetches `/api/oidc/config/` as an XHR and a redirect there surfaces as a
-confusing CORS error naming Dex.
+Codes last 10 minutes and work once, only in the browser that asked for them. Five
+wrong tries kill one. An address gets at most 5 an hour and 10 a day. The page
+answers the same whether or not an address is listed. **A code never opens an owner
+or admin account**; those use Google or Microsoft, so that one inbox is not enough
+to manage everybody.
+
+Mail goes out through Resend as `family@werethemille.rs`; replies go to
+`support@chrismiller.xyz`. The free plan stops at 100 a day and we stop at 80. The
+settings are `GRAMPSWEB_SIGNIN_*`, deliberately not Gramps' own `EMAIL_*`, which
+would also switch on its public "Lost password?" mails.
+
+One address is one account, whichever button someone presses, up to editor.
 
 ### Roles
 
@@ -134,79 +134,42 @@ without rewrites.
 
 ### Adding a person
 
-1. Add their address to `cluster/oauth2-proxy/emails-family.secret.yaml` — the one
-   list of record — `rm` its sealed sibling, `nix develop -c ./sign.sh`, commit.
-   (This also admits them to the MCP endpoint.) `git commit` regenerates
-   `cluster/gramps/new-user-emails.secret.yaml` from it and stops so you can
-   reseal that too: run `./sign.sh` again and `git add` both. You never type an
-   address twice, and the two cannot drift — see `scripts/mirror-family-list.sh`
-   for why a second object has to exist at all.
-2. They sign in with Google/Microsoft at `family.werethemille.rs`, and they are
-   **in, as an editor, on that first login** — no promotion step.
+**Extended family, who only look:** add the address to
+`cluster/gramps/viewer-emails.secret.yaml`, `rm` its sealed sibling,
+`nix develop -c ./sign.sh`, commit both.
 
-That second step is the whole point of our own image
-(`images/grampsweb/oidc-new-user-role.patch`): upstream creates every new OIDC
-account as `ROLE_DISABLED` and expects an owner to promote it by hand.
-`GRAMPSWEB_OIDC_NEW_USER_ROLE` is the role to create it with instead, and it is
-granted **only** to an address on the mounted list — Dex authenticates anyone
-with a Google or Microsoft account, so the list is what makes this authorization
-rather than authentication. The list is a mounted Secret, not a subPath, so
-kubelet refreshes it and adding a relative needs no restart. Everything
-unexpected still means a disabled account: an unlisted address, an unreadable
-list, a provider that reports the address unverified, or a role above editor
-(the patch refuses to auto-grant owner or admin at all).
+**Close family, who edit:** add the address to
+`cluster/oauth2-proxy/emails-family.secret.yaml` and reseal the same way. `git
+commit` then regenerates `cluster/gramps/new-user-emails.secret.yaml` from it and
+stops so you can reseal that too: run `./sign.sh` again and `git add` both. You
+never type an address twice; see `scripts/mirror-family-list.sh`.
 
-Someone who reaches the site but is **not** on the list gets Gramps' own
-`Account Under Review` page. Promote them by hand if that was a mistake, then
-have them sign in again:
+Either way they then go to `family.werethemille.rs` and are in on the first try. No
+restart: the lists are mounted as directories, so kubelet refreshes them. A list
+only sets the role of a **new** account; to change someone's later, use Users in
+Gramps.
 
-```bash
-nix develop -c kubectl -n gramps exec -i acid-gramps-0 -c postgres -- \
-  psql -U postgres -d grampswebuser -c \
-  "UPDATE users SET role=3, tree='<tree_id>' WHERE name='<email>' AND role=-1;"
-```
+### Removing a person
 
-**One person can become two accounts.** Gramps keys an identity on
-`(provider, sub)`, and Dex encodes its *connector* in `sub` — so signing in with
-the Microsoft button and then the Google button creates two accounts for one
-relative, the second suffixed `_1`. That is how Mum ended up with two on
-2026-09-28. Bind both identities to one account rather than promoting both:
+Take them off the list **and delete their account** in Gramps (Users). Either one
+alone leaves a hole:
 
-```bash
-# which identities exist, and which connector each came from
-nix develop -c kubectl -n gramps exec acid-gramps-0 -c postgres -- \
-  psql -U postgres -d grampswebuser -Atc \
-  "select u.name, u.role, a.subject_id from oidc_accounts a join users u on u.id=a.user_id;"
-# ... the connector is the tail of the base64: echo '<subject_id>==' | base64 -d
+- Off the list only stops the *next* sign-in. Sessions do not expire.
+- Disabling the account does not end a session either: upstream still refreshes
+  its token, and reading the tree needs no permission (tested 2026-12-07).
 
-# then, in one transaction: re-point the duplicate's identity at the account you
-# are keeping BEFORE deleting it, or ON DELETE CASCADE takes the identity with it
-nix develop -c kubectl -n gramps exec -i acid-gramps-0 -c postgres -- \
-  psql -U postgres -d grampswebuser -v ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-UPDATE oidc_accounts SET user_id = (SELECT id FROM users WHERE name = '<keep>')
- WHERE provider_id = 'custom' AND subject_id = '<the duplicate's subject_id>';
-DELETE FROM users WHERE name = '<keep>_1' AND role = -1;
-UPDATE users SET role = 3, tree = '<tree_id>' WHERE name = '<keep>' AND role = -1;
-COMMIT;
-SQL
-```
-
-Deleting the duplicate is safe **only** while it is still `role = -1`: nothing in
-the tree references a user (the only foreign keys are `oidc_accounts.user_id` and
-`access_tokens.user_id`), but an account that has been used has edits attributed
-to it in Gramps' own history.
+### Other account rules
 
 Registration by username/password is off (`REGISTRATION_DISABLED`), and the
 frontend link is hidden separately via `hideRegisterLink` in
-`cluster/gramps/frontend-config.yaml` — the API setting does **not** hide the link,
+`images/grampsweb/signin/config.js` — the API setting does **not** hide the link,
 so both are needed or people see an invitation that 405s.
 
 Do **not** set `OIDC_DISABLE_LOCAL_AUTH`: password login is what desktop sync
 uses (upstream gramps-web#1267).
 
 Auto-assigning the role **from OIDC claims** is still off the table, and that is
-why the patch above exists instead. `get_role_from_claims()` reads the *userinfo*
+why the lists above exist instead. `get_role_from_claims()` reads the *userinfo*
 response, Dex's userinfo carries no claim with a predictable constant value, and
 half-configuring it is actively dangerous: for an existing user the callback
 passes `role=role_from_claims` to `modify_user`, so a present-but-unmatched claim
@@ -349,12 +312,12 @@ media bucket does.
 | Symptom | Cause |
 |---|---|
 | `Internal Server Error` on someone's first OIDC login | was `KeyError: -1` — fixed upstream in #998 and backported in `images/grampsweb`. If it returns, the Deployment is back on a stock image |
-| One relative, two accounts, the second suffixed `_1` | they used the Microsoft button once and the Google button once; Dex encodes the connector in `sub`. Merge them — see *Adding a person* |
-| Someone on the family list still lands `Account Under Review` | the two allowlists drifted, or the Secret is mounted with a `subPath` (which never refreshes). `kubectl -n gramps exec deploy/grampsweb -c grampsweb -- cat /etc/gramps/new-user-emails/emails` |
+| One relative, two accounts, the second suffixed `_1` | from before 2026-12-07, or one of them is an owner or admin, which are never joined by address |
+| A relative says no code came | they are not on a list, they typed a different address, it is in junk, or they hit the hourly limit. `kubectl -n gramps logs deploy/grampsweb \| grep -i sign-in` shows the last one and any send failure |
+| Someone on a list is still refused | the list in the pod is stale or mounted with a `subPath` (which never refreshes); it is at `/etc/gramps/{new-user,viewer}-emails/emails` |
 | Tree data appearing in SQLite | single-tree mode ignores `NEW_DB_BACKEND`; check `database.txt` |
 | `500 "Import failed"` | read the **celery** log; usually the shared cache volume |
 | Register link visible though registration is off | `hideRegisterLink` is a separate frontend setting |
-| CORS error naming Dex on the login page | `errors` middleware on an XHR path — use `auth` alone |
 | MCP client cannot register | the bootstrap paths got gated |
 | Sync fails after an image bump | `GRAMPS_VERSION` moved; match the laptop |
 | A 422 from the register endpoint | it validates payload and tree *before* checking whether registration is disabled — not proof it is open |
