@@ -3,8 +3,7 @@
 Two lists of e-mail addresses, mounted from Secrets and read on every sign-in:
 
   editors  OIDC_NEW_USER_ROLE_EMAILS_FILE  new accounts get OIDC_NEW_USER_ROLE
-  viewers  SIGNIN_VIEWER_EMAILS_FILE       new accounts are members: they see
-                                           everything and change nothing
+  viewers  SIGNIN_VIEWER_EMAILS_FILE       new accounts are guests (view only)
 
 An address on neither list cannot sign in at all, by any button. Dex brokers
 Google and Microsoft and will authenticate anybody, so this is the authorization
@@ -14,12 +13,7 @@ layer: there is no oauth2-proxy in front of it. Every doubtful case is a refusal
 import logging
 
 from flask import current_app
-from gramps_webapi.auth.const import (
-    ROLE_DISABLED,
-    ROLE_EDITOR,
-    ROLE_GUEST,
-    ROLE_MEMBER,
-)
+from gramps_webapi.auth.const import ROLE_DISABLED, ROLE_EDITOR, ROLE_GUEST
 
 logger = logging.getLogger(__name__)
 
@@ -80,10 +74,8 @@ def new_user_role(userinfo: dict) -> int:
         "OIDC_NEW_USER_ROLE_EMAILS_FILE"
     ):
         return editor_role
-    # Not guest, which cannot see private records: the living are marked private,
-    # so a guest finds their own family missing from the tree.
     if email in _addresses("SIGNIN_VIEWER_EMAILS_FILE"):
-        return ROLE_MEMBER
+        return ROLE_GUEST
     return ROLE_DISABLED
 
 
