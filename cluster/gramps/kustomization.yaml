@@ -14,7 +14,6 @@ resources:
   - new-user-emails.yaml
   - viewer-emails.yaml
   - resend.yaml
-  - frontend-config.yaml
   - pvc.yaml
   - valkey.yaml
   - grampsweb.yaml
