@@ -55,7 +55,7 @@ spec:
                 - {name: tools, mountPath: /tools}
           containers:
             - name: dump
-              image: alpine/k8s:1.33.13@sha256:e521cee1f1cb8699bc6e906b4ce6fe50e84addae97f52d5dcf05d3974002ac26
+              image: alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:
