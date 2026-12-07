@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in preview</title></head>
+<body><script>window.familySigninAssets = "./"</script><script src="family-signin.js"></script>
+<script>
+  // Preview only: no server. Any email is "sent"; code 123456 works, others fail.
+  window.fetch = async (u, o) => {
+    await new Promise(r => setTimeout(r, 500))
+    const bad = u.endsWith('/verify') && JSON.parse(o.body).code !== '123456'
+    return new Response(JSON.stringify({id: 'preview', next: 'preview.html'}), {status: bad ? 403 : 200})
+  }
+  document.addEventListener('click', e => e.composedPath().some(n => n.className === 'alt') && e.preventDefault(), true)
+  // Stand in for the Gramps bundle, which registers its own login element.
+  customElements.define('grampsjs-login', class extends HTMLElement {})
+</script>
+<grampsjs-login></grampsjs-login></body></html>

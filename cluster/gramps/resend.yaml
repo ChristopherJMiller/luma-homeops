@@ -1,0 +1,14 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: gramps-resend
+  namespace: gramps
+spec:
+  encryptedData:
+    GRAMPSWEB_SIGNIN_SMTP_PASSWORD: AgB7vYoD9MCcZjw2fq9iVXTMvmeT113Qq0s0Aq79AirJ3/M+WySAZU3sL6H3xwIVlopPfmnyo/PZ8/RpSdJHe9rNPDTAM0CLUasTbp8r0jXvnRxtol+kOOh+4ZFBqGGfWvlJ0Uq17AaVN+oGGNOukhofCWPYmR83w+05jVWuGQWtgcEY+EzlLRyVhBD/4RZvV6XVj7U3DwqtE2tbrWmukkxx7v4RLD/DghVW+jdSAgBnrZQCoqvGTxPYOA61DGFvXoMzfV+DXciLvB3CXLagxfizKiuNJlu2TtpJvF2jvtqPV7CHXELpamrvP5lZaQ2JlT+YAMKtrGpZSMuXH4uV6/BICOcUBULIcXtXupiY1XTov5ec7H6qrkPfr04FJPFkKVVLAKvxY9CnkBvGU1zGUr0TchNgpypnCunqkZXDxwsEA2IfjGG4t48ZEZwkYXy3oC68EBnOJ4krvN8Kn4vTZlQZmHG+TdqI6Gk4Iyv1x2UuwMiQM1w6q5QGxQiSyZ3hD5nPNRns9UTd4rRCW1034nQT/6ZC/gkkMgW3qhl7h4lVqKrY2NugRDbzRJfdlJTiXADEwSEXuqLmdd/iJvTaZoNBg+qXOrbFdVuJkLZbhLLjBjsV/LcLb9Ix+AHUAeVrmpugPA8KHFf3aeJx/8E1+NhPpAtf6ha+Op4Cp4wkarxyajp7RlwHzJOxkR/06sHopMESPb8Uz1WqdMPTh/27213eAUyndtCbh4gzF2ulMvx+pwOVOQw=
+  template:
+    metadata:
+      name: gramps-resend
+      namespace: gramps
+    type: Opaque

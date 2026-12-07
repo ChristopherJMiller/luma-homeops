@@ -1,0 +1,13 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: gramps-viewer-emails
+  namespace: gramps
+spec:
+  encryptedData:
+    emails: AgBryTMn/XlyfczgCFYSYiE9K0Aw9RYbKX/6fdMKFas97SB9I8+h8CnWlP4qFyx/VoKyRDBAE5yNG8sBTv6B2xkY1wlnuf3+ignQCrZkIMCN0PzmgYRL+RlF7gfi+jZxh6WYIpLhStaBf78nr89PN4mhpnBqEO5swYAjcDEe4b5d5fm1dyWTz5oUK2nEvXOepGkdYkC8mSqVVX4uIZWQhmijxQ0FBipuhLLpn19SQ4aoZYuF77oz1str8nKs5xlDLjtiZ3EqAKz8NH+czhdf+93xwEZgvMCQK5dG+jtf+BoycSq+6n69LcHH3afQNKM2AoCgBnbvETkKpg8n56LKlRZ3UX5nq5DRojRtuAyI8BRSgAC0QlK7QLywir4S43yEqEDdnmjN80jSTZx9kqS+wg/mAnj02U2lsMR36kLeR2DsGtir/ZQqkvwX6ulPfdLmVe1aCaFRBB0TWi6B5bbdQr4EBnCZB49mu78UNqn4mKyv8yQlT2pXGYntf8vhwtH7TbMLJCvQkQJxOVBhl0NZGumRjrLifb5Z3klrhh4ogVXySJ/gM2fr4dMjPfHvwmP2M77EcECfhm3xbhK4HVzzHHWuG/bXi40VAGvv+/yL/gqIL5sDRyvfvt9al2JjwAxsJ0HqcqoS3hgDFVC5vmDGsnG78BXhJUIqzWDE1jdtx2upKv9kd27V+V7OkqvrNp/Dj8KdkLukgFo9fzPHDQCtX3TBc6+H9cWPKh5seHsXph4=
+  template:
+    metadata:
+      name: gramps-viewer-emails
+      namespace: gramps

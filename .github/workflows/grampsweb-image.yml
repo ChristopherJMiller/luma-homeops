@@ -1,12 +1,11 @@
 ---
 name: grampsweb image
 
-# Gramps Web plus oidc-new-user-role.patch (images/grampsweb): a listed family
-# address is created as an editor on first login instead of landing DISABLED and
-# needing a manual UPDATE. Tags :sha-<short> (immutable, what the Deployment
-# pins) and :latest.
+# Gramps Web plus family sign-in (images/grampsweb): e-mailed codes, our login
+# page, and the family lists that decide who may sign in and as what. Tags
+# :sha-<short> (immutable, what the Deployment pins) and :latest.
 #
-# The patch decides who gets into the family tree with no human in the loop, so
+# That code decides who gets into the family tree with no human in the loop, so
 # the smoke test runs the PUBLISHED image and asserts every fail-closed case,
 # rather than trusting that the hunk applied.
 
@@ -75,7 +74,7 @@ jobs:
       # Every case that is not "a listed, verified address and a sane role" must
       # come back ROLE_DISABLED. A pull request tests the locally loaded image;
       # main tests the one that was just published.
-      - name: Verify the patch fails closed
+      - name: Verify sign-in fails closed
         run: |
           set -eux
           img="$(echo '${{ steps.meta.outputs.tags }}' | head -1)"
