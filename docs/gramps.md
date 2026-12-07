@@ -77,7 +77,12 @@ sign in, and they are checked at **every** sign-in, whichever way it is done:
 | List | A new account is | It also opens |
 |---|---|---|
 | `cluster/oauth2-proxy/emails-family.secret.yaml` (close family) | an editor | Ombi and the MCP endpoint |
-| `cluster/gramps/viewer-emails.secret.yaml` (extended family) | a member: sees everything, private records included, and changes nothing | nothing |
+| `cluster/gramps/viewer-emails.secret.yaml` (extended family) | a guest: look only, no private records | nothing |
+
+**What "private" means in this tree** (since 2026-12-07): living people are public,
+and the private flag goes on the sensitive notes and events themselves. Extended
+family are guests, who cannot see anything private; every other role can, member
+(1) included. `gramps-backup` must stay a member, or backups silently lose them.
 
 **Our image is the only thing that keeps strangers out.** Dex does not filter: it
 brokers Google and Microsoft and will authenticate anyone. Until 2026-12-07 an

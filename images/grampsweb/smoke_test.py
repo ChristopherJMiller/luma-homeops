@@ -17,7 +17,7 @@ from gramps_webapi.auth.const import (
     ROLE_ADMIN,
     ROLE_DISABLED,
     ROLE_EDITOR,
-    ROLE_MEMBER,
+    ROLE_GUEST,
     ROLE_OWNER,
 )
 from gramps_webapi.auth.oidc import _new_user_role
@@ -67,7 +67,7 @@ CASES = [
      {**GRANTING, "OIDC_NEW_USER_ROLE": "editor"}, LISTED, ROLE_DISABLED),
     ("unconfigured is upstream behaviour", {}, LISTED, ROLE_DISABLED),
 
-    ("a viewer is a member", BOTH, {"email": "aunt@example.com"}, ROLE_MEMBER),
+    ("a viewer is a guest", BOTH, {"email": "aunt@example.com"}, ROLE_GUEST),
     ("someone on both lists is an editor", BOTH,
      {"email": "other@example.com"}, ROLE_EDITOR),
     ("a stranger is on neither list", BOTH,
@@ -155,11 +155,11 @@ with app.app_context():
     check("a stranger's sign-in is refused and makes no account",
           sign_in("s", "stranger@example.com") is None and users() == 0)
     aunt = sign_in("google-aunt", "aunt@example.com")
-    check("a viewer's sign-in makes a member",
-          aunt is not None and policy.account_for("AUNT@example.com").role == ROLE_MEMBER)
+    check("a listed sign-in makes a guest",
+          aunt is not None and policy.account_for("AUNT@example.com").role == ROLE_GUEST)
     check("another button joins the same account",
           sign_in("microsoft-aunt", "aunt@example.com") == aunt and users() == 1)
-    check("a member may use a code", policy.may_use_code("aunt@example.com"))
+    check("a guest may use a code", policy.may_use_code("aunt@example.com"))
     check("a listed address with no account may use a code",
           policy.may_use_code("other@example.com"))
     check("a stranger may not use a code",
