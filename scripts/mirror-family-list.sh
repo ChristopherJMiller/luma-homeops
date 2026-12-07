@@ -2,9 +2,9 @@
 # Derive cluster/gramps/new-user-emails.secret.yaml from the family allowlist.
 #
 # There is ONE list of record -- cluster/oauth2-proxy/emails-family.secret.yaml --
-# feeding four mounts: the two oauth2-proxy family tiers, the MCP forward-auth
-# validator, and (in another namespace) Gramps Web, which needs it to decide
-# which first-time OIDC login is created as an editor rather than disabled.
+# feeding three mounts: the oauth2-proxy family tier, the MCP forward-auth
+# validator, and (in another namespace) Gramps Web, which checks it at every
+# sign-in to the family tree.
 #
 # A Secret cannot be mounted across namespaces, so the gramps copy has to exist
 # as its own object. It does NOT have to be maintained by hand: this regenerates
@@ -12,10 +12,8 @@
 # formatter-style -- if it rewrites the file the commit stops so you can reseal
 # and re-add.
 #
-# Why the copy exists at all, rather than trusting the edge gate: Dex brokers
-# Google and Microsoft and authenticates anybody, so if the auth middleware ever
-# came off /api/oidc, "editor account for whoever asked" would be the failure.
-# That is how the MCP endpoint was world-readable for a day on 2026-09-26.
+# The copy is what keeps strangers out of the family tree: Dex brokers Google and
+# Microsoft and authenticates anybody, and nothing in front of Gramps filters them.
 #
 # Both files are git-crypt encrypted at rest and cleartext in the working tree,
 # so this only works where the key is unlocked. It never prints an address.
@@ -68,14 +66,8 @@ tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
 # then reseals it. Editing this copy directly is pointless: the hook reverts it.
 #
 # It exists as its own object only because a Secret cannot be mounted across
-# namespaces. Gramps Web reads it to decide which first-time OIDC login is
-# created as an editor rather than landing disabled -- see OIDC_NEW_USER_ROLE in
-# config.yaml and images/grampsweb/oidc-new-user-role.patch -- and it is a
-# second, independent check rather than a restatement of the edge gate: Dex
-# authenticates anybody with a Google or Microsoft account, so if the auth
-# middleware ever came off /api/oidc, granting editor to whoever asked would be
-# the failure mode. That is how the MCP endpoint was world-readable for a day on
-# 2026-09-26.
+# namespaces. Gramps Web checks it at every sign-in: with viewer-emails, it is the
+# only thing keeping strangers out of the family tree. docs/gramps.md, "Signing in".
 apiVersion: v1
 kind: Secret
 metadata:
