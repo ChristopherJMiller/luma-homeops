@@ -49,7 +49,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: grampsweb
-          image: ghcr.io/christopherjmiller/grampsweb:sha-c331868@sha256:48c2a4b3163a1db48e6a08f98a2089d038e9eee2d609177d73c7c677bfcb0790
+          image: ghcr.io/christopherjmiller/grampsweb:sha-1a72c78@sha256:e4d5b52b22d1b357e795f7a6eaa8613647da12aeab2dd56b5370bfda26fc5bfa
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -209,7 +209,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: celery
-          image: ghcr.io/christopherjmiller/grampsweb:sha-c331868@sha256:48c2a4b3163a1db48e6a08f98a2089d038e9eee2d609177d73c7c677bfcb0790
+          image: ghcr.io/christopherjmiller/grampsweb:sha-1a72c78@sha256:e4d5b52b22d1b357e795f7a6eaa8613647da12aeab2dd56b5370bfda26fc5bfa
           command:
             - celery
             - -A
