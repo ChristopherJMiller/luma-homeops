@@ -15,7 +15,7 @@ spec:
       valuesObject:
         publicUrl: https://rccl-tracker.chrismiller.xyz
         image:
-          tag: 2aa62b11009f1a51f62850cd0d5894f57002ae62
+          tag: b6a598ba9d16c1168abf193e6cd24882f4f2a1ea
         ingress:
           enabled: true
           className: traefik
