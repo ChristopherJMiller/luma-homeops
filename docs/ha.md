@@ -112,7 +112,7 @@ They live in the release, `cluster/applications/home-assistant-release.yaml` →
 - **Card**: `{name: <dir under www/community>, repo, version, url}`, and a Lovelace resource in `state/dashboards.yaml`: `/local/community/<name>/<file>?v=<version>` (type `module`). `hactl lint` fails until every card has exactly that resource, so a bump moves both lines. Reinstalling a card empties its directory: aiohttp serves a stale `<file>.gz` in preference to a new `<file>`.
 - **Bumps**: Renovate opens one PR for HA core and one for the components (groups `home-assistant core` / `home-assistant components`, never automerged, kept out of the repo-wide non-major bundle). A card bump fails CI lint until its `?v=` resource line moves too: edit the PR. Merge, `hactl deploy`, then `hactl apply` for the resource line.
 
-HACS is still installed (Chris kept it) but installs and updates nothing: never install or update through its UI. An update made there is overwritten on the next pinned bump, and any `/hacsfiles` resource it adds shows up as plan drift. Its "update available" entities just echo upstream releases.
+HACS became the built-in Marketplace in 2026.11 (HA migrated the entry and removed the custom component; `state/integrations.yaml` declares `marketplace`). Like HACS before it, it installs and updates nothing here: never install or update through its UI. An update made there is overwritten on the next pinned bump, and any resource it adds shows up as plan drift.
 
 ## HA upgrades
 

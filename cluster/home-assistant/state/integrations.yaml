@@ -35,9 +35,6 @@ integrations:
   - domain: google_translate
     title: Google Translate text-to-speech
     manual: 're-add it in HA: Settings -> Devices & services -> Add integration -> google_translate'
-  - domain: hacs
-    title: ''
-    manual: 're-add it in HA: Settings -> Devices & services -> Add integration -> hacs'
   - domain: hisense_ac_plugin
     title: Hisense AC
     manual: 're-add it in HA: Settings -> Devices & services -> Add integration -> hisense_ac_plugin (ConnectLife account sign-in)'
@@ -50,6 +47,11 @@ integrations:
   - domain: mail_and_packages
     title: imap.fastmail.com
     manual: 're-add it in HA: Settings -> Devices & services -> Add integration -> mail_and_packages'
+  # The built-in Marketplace: 2026.11 migrated the old HACS entry into it. Like HACS before,
+  # it installs nothing here (integrations and cards are pinned in the release).
+  - domain: marketplace
+    title: ''
+    manual: 'migrated from HACS by HA 2026.11+; nothing to re-add'
   - domain: mcp_server
     title: Assist
     manual: 're-add it in HA: Settings -> Devices & services -> Add integration -> mcp_server'
