@@ -1,0 +1,23 @@
+{% set s = monitoring.syslog %}
+# Rotation for the cluster syslog receiver's file. rsyslog runs logrotate on
+# this file alone when the file reaches rotation.sizeLimit (see
+# /etc/rsyslog.d/10-cluster-receiver.conf); the system's own logrotate run
+# reads it too. `size` must stay: without a due condition logrotate would do
+# nothing when rsyslog calls it, and rsyslog would call it again on every
+# write.
+#
+# VyOS 1.5-rolling-202409240007 has no CLI for an rsyslog input, so this file
+# is installed by Ansible (router/ansible/playbooks/monitoring.yml, from
+# templates/cluster-syslog.logrotate.j2 and the monitoring.syslog vars) and
+# re-installed at boot from /config/rsyslog/ by
+# /config/scripts/vyos-postconfig-bootup.script
+# (router/scripts/vyos-postconfig-bootup.script). Never edit it on the
+# router: change the template and run the playbook.
+{{ s.log_path }} {
+    size {{ s.rotate_size }}
+    rotate {{ s.rotate_count }}
+    compress
+    delaycompress
+    missingok
+    create 0640 root adm
+}

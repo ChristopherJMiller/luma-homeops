@@ -85,7 +85,10 @@ spec:
             resources:
               requests:
                 cpu: 200m
-                memory: 4Gi
+                # Luma 0b: sized from RSS, not working set (the working set is
+                # reclaimable TSDB page cache). 3d max RSS 1250Mi x 1.25 = 1562Mi,
+                # floored at 2560Mi. Request only; the 4Gi limit stays.
+                memory: 2560Mi
               limits:
                 memory: 4Gi
             # Convention: every PrometheusRule for this Prometheus carries

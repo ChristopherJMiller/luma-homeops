@@ -1,0 +1,34 @@
+{% set s = monitoring.syslog %}
+# Cluster syslog receiver: fluent-bit's syslog output (and any other LAN
+# sender) -> {{ s.log_path }}, warning and above only.
+#
+# VyOS 1.5-rolling-202409240007 has no CLI for an rsyslog input, so this
+# drop-in is installed by Ansible (router/ansible/playbooks/monitoring.yml,
+# from templates/rsyslog-cluster-receiver.conf.j2 and the
+# monitoring.syslog vars) and re-installed at boot from /config/rsyslog/ by
+# /config/scripts/vyos-postconfig-bootup.script
+# (router/scripts/vyos-postconfig-bootup.script). Never edit it on the
+# router: change the template and run the playbook.
+
+module(load="imudp")
+input(type="imudp" address="{{ s.listen_address }}" port="{{ s.listen_port }}" ruleset="cluster")
+
+# Its own ruleset, so no remote line ever reaches the default rules
+# (/var/log/messages); the final stop makes that explicit.
+ruleset(name="cluster") {
+    # Keep severities 0 (emerg) to {{ s.severity_max }}; anything less severe is
+    # discarded here, whoever sent it.
+    if $syslogseverity <= {{ s.severity_max }} then {
+        # rotation.sizeLimit is in bytes: rsyslog reads an upper-case M as
+        # 10^6, logrotate's size as 2^20. Equal thresholds mean logrotate
+        # always rotates when rsyslog calls it, instead of rsyslog calling it
+        # again on every write. The file is closed while the command runs and
+        # reopened afterwards, so no HUP is needed.
+        action(type="omfile" file="{{ s.log_path }}"
+               template="RSYSLOG_TraditionalFileFormat"
+               fileCreateMode="0640" fileGroup="adm"
+               rotation.sizeLimit="{{ s.rotate_size | human_to_bytes }}"
+               rotation.sizeLimitCommand="/usr/sbin/logrotate /etc/logrotate.d/cluster-syslog")
+    }
+    stop
+}
