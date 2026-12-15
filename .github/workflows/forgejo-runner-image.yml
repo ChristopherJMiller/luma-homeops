@@ -76,8 +76,8 @@ jobs:
           img="$(echo '${{ steps.meta.outputs.tags }}' | head -1)"
           docker run --rm --entrypoint sh "$img" -c '
             set -eux
-            forgejo-runner --version | grep -F 13.2.1
-            go version | grep -F go1.26.
+            forgejo-runner --version | grep -F 13.3.0
+            go version | grep -F go1.27.
             node --version | grep -E "^v24\."
             ko version
             gcc --version >/dev/null
