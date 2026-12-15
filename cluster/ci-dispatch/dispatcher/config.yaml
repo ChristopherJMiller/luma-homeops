@@ -64,8 +64,8 @@ paid:
   # The class image (images/forgejo-runner-class): digest only, never a tag (F16, T2-N1); the
   # Policy fence refuses anything else. Like every image we build, a merged base bump does not
   # ship it (CLAUDE.md sharp edge 6): CI publishes a new sha-<7> build, and the digest here is
-  # re-pinned by hand in its own reviewed commit. Tag sha-4fb0c3b (phase 2 Task 1).
-  image: ghcr.io/christopherjmiller/forgejo-runner-class@sha256:fa7be53e5255636efb27c29e833fbaaa4fe9f144fa7ff066adc66bbff2ba2100
+  # re-pinned by hand in its own reviewed commit. Tag sha-27fd83e (54m medium, runner 13.3.0).
+  image: ghcr.io/christopherjmiller/forgejo-runner-class@sha256:5f492d7b3585e45b07ed369336f31dab2fe129d41da487ec41c4bee37cddc137
   price_max_age: 168h # the last retail prices serve up to 7 days, then paid jobs wait
   classes:
     # runner_timeout equals runner.timeout in images/forgejo-runner-class/runner-<class>.yml (a test
