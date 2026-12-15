@@ -144,7 +144,11 @@ downloads every Toronto Sceptres game, plus any Seattle Torrent game that
 the DVR didn't record. A Torrent game counts as recorded when `PWHL Hockey`
 has an episode with that date, or Plex's watch history shows one, which
 covers recordings that retention already deleted. If Plex doesn't answer,
-the job skips the Torrent games and fails, so `KubeJobFailed` fires.
+the job skips the Torrent games and fails, so `KubeJobFailed` fires. Each
+finished Job, logs included, is deleted after 18 h, so the alert clears
+before the next run and a second failed night alerts again. Read a failed
+run's logs that day. A YouTube "Sign in to confirm you're not a bot" refusal
+has been transient (2026-12-14); the next night retries the video.
 
 - Files land in `/data/tvshows/PWHL Condensed - <team>/Season YYYY/`. Each
   team gets its own show, because Plex merges two same-date files in one
