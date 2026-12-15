@@ -5,7 +5,7 @@ log:
 
 runner:
   capacity: 1
-  timeout: 45m
+  timeout: 54m
   fetch_timeout: 5s
   fetch_interval: 2s
 

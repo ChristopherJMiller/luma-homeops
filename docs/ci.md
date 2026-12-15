@@ -82,9 +82,9 @@ The same two switches as `tiny`, and the normal rollback for the paid classes to
    `test_config_values`, in one signed commit.
 2. STOP: ask Chris. Push. The pod restarts on the new ConfigMap.
 3. New paid launches stop, and queued paid jobs wait (`class-off`). A running job keeps its container
-   group until the job ends, at its hard stop at the latest (40 min `small`, 55 min `medium`). The
+   group until the job ends, at its hard stop at the latest (40 min `small`, 60 min `medium`). The
    reaper and the reconcile run in every mode, so the dispatcher still deletes, settles and charges it.
-4. Confirm: `ci_dispatch_class_mode{class=~"small|medium"}` reads 0, and within 55 min
+4. Confirm: `ci_dispatch_class_mode{class=~"small|medium"}` reads 0, and within 60 min
    `az container list -g rg-realliance-ci --query "length(@)"` reads 0.
 
 **Without a deploy**, an Owner signs a `ci.yaml` with `small: off` and `medium: off` in `classes`, as
@@ -173,7 +173,7 @@ in `dry-run`, then, the dispatcher's token deletes runners of that one shape.
 | Class | Shape | Runner timeout, hard stop | Price an hour | Reserved per launch |
 |---|---|---|---|---|
 | `small` | 2 vCPU, 8 GiB | 30 min, 40 min | $0.117 | $0.078 |
-| `medium` | 4 vCPU, 16 GiB | 45 min, 55 min | $0.233 | $0.2136 |
+| `medium` | 4 vCPU, 16 GiB | 54 min, 60 min | $0.233 | $0.233 |
 
 - Each job gets a fresh container group in `rg-realliance-ci`, named like its runner,
   `ci-<class>-<job>-<attempt>-<try>`, with the tags `forge-ci=1`, `ci-class`, `ci-key`, `ci-try`,

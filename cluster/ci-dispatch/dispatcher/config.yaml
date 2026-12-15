@@ -70,9 +70,11 @@ paid:
   classes:
     # runner_timeout equals runner.timeout in images/forgejo-runner-class/runner-<class>.yml (a test
     # checks). The container's own timeout wrapper stops it 5 min before hard_stop, even with galaxy
-    # down; the reservation is the hard stop's worst case.
+    # down; the reservation is the hard stop's worst case. medium sits at the 60 min ceiling
+    # (aci.MaxHardStop) since 2026-12-14: on slow ACI hosts conduit's game release jobs outran
+    # 45 min (conduit/game#267), so a job gets 54 min, the most the wrapper's 55 leaves room for.
     small: {runner_timeout: 30m, hard_stop: 40m, pickup: 6m}
-    medium: {runner_timeout: 45m, hard_stop: 55m, pickup: 6m}
+    medium: {runner_timeout: 54m, hard_stop: 60m, pickup: 6m}
 interval: 5s
 sweep: 5m
 ledger: /data/ledger.db

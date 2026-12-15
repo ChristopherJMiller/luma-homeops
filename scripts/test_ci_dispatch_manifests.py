@@ -187,7 +187,7 @@ AZURE = {
 }
 PAID_CLASSES = {
     "small": {"runner_timeout": "30m", "hard_stop": "40m", "pickup": "6m"},
-    "medium": {"runner_timeout": "45m", "hard_stop": "55m", "pickup": "6m"},
+    "medium": {"runner_timeout": "54m", "hard_stop": "60m", "pickup": "6m"},
 }
 PULL_ALLOWANCE_SECONDS = 300  # aci.PullAllowance: the timeout wrapper is hard stop less this
 CLASS_IMAGE_RE = r"^ghcr\.io/christopherjmiller/forgejo-runner-class@sha256:[0-9a-f]{64}$"

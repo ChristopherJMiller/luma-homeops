@@ -41,7 +41,7 @@ def test_toolchain_installed():
 
 
 def test_runner_configs():
-    for cls, timeout in (("small", "30m"), ("medium", "45m")):
+    for cls, timeout in (("small", "30m"), ("medium", "54m")):
         cfg = yaml.safe_load((IMG / f"runner-{cls}.yml").read_text())
         assert cfg["runner"]["capacity"] == 1
         assert cfg["runner"]["timeout"] == timeout
