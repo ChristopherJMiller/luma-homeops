@@ -90,6 +90,40 @@ router base64-encoded and writes `/tmp/swctl-deadman-fired` first.
 - Recovering management if eth3 or its cable dies: plug a laptop into switch
   port 2 with `192.168.99.1/30`.
 
+## 10G modules
+
+The nodes' X550 NICs are 10GBASE-T (copper), so ports 25–27 hold copper
+SFP+ modules. They run hot and have failed twice in five weeks: top's
+(2026-11-13) and middle's (2026-12-15). Keep a spare.
+
+How middle's failed: receive CRC errors on the node's NIC
+(`node_network_receive_errs_total`), climbing for ~33 h, then the switch
+rebooted at their peak (uptime 0 at 2026-12-15 10:26 UTC; the router logged
+eth2 and eth3 down for 86 s, but did not reboot itself). The link came back
+at 1 Gbps, error-free. `swctl status` still said `up 10G`, because that is
+the switch-to-module side; the node's own speed is the truth
+(`talosctl -n <node> get links`). Cables were not the cause.
+`NodeUplinkRxErrors` and `NodeUplinkBelow10G`
+(`cluster/prometheus-stack/rules/node-uplink-alerts.yaml`) catch both stages.
+
+Swap one (2026-12-18, middle: ~2.5 min offline, mons back to 3/3 ~7 min later):
+1. Move etcd leadership off the node if it holds it (`talosctl -n <node>
+   etcd forfeit-leadership`); a leader losing its link stalls etcd ~13 s and
+   crashes controllers. Note which node holds the VIP `.5`: it moves on its own.
+2. Watch the node's link and `ceph osd stat` from another node's endpoint;
+   the Ceph toolbox may live on the node being swapped.
+3. Unplug the cable, open the bail, pull the module (it is hot), insert the
+   spare, cable back. Under 10 min, or Ceph marks the node's OSDs out; set
+   `noout` first if it may take longer.
+4. Expect 10G within seconds and one training flap, and PGs clean within a
+   minute or two. The node's mon is slower: on 2026-12-18 `mon.w` took ~7 min
+   to rejoin. Each probe found the quorum more than `paxos_max_join_drift`
+   versions ahead, so it synced again; syncs from the leader timed out at
+   `mon_sync_timeout` (60 s), and one from the other peon finally landed in
+   time. Watch `ceph -s` and leave it alone; while it is out, the cluster has
+   no spare mon. Only if it is still looping after ~15 min, ask about
+   restarting that mon's pod.
+
 ## Hardening still to do (spec phase 1f/1g)
 
 - [ ] SNMP: new random RW community (SNMP-COMMUNITY-MIB, via the router), then

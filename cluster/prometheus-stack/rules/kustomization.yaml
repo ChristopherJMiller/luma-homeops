@@ -14,6 +14,7 @@ resources:
   - capacity-alerts.yaml
   - control-plane-alerts.yaml
   - security-alerts.yaml
+  - node-uplink-alerts.yaml
 configMapGenerator:
   - name: luma-homelab-alert-rules
     files:
