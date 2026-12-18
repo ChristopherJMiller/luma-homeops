@@ -1,0 +1,58 @@
+---
+# The nodes' uplinks: Intel X550 10GBASE-T ports into copper SFP+ modules in
+# switch ports 25-27 (switch/teg-30284.yaml). Two modules failed in five weeks:
+# top's (2026-11-13) and middle's (2026-12-15). Middle's logged receive CRC
+# errors for ~33 h, the switch rebooted at their peak, and the link came back
+# at 1 Gbps, error-free, unnoticed for 2.5 days. The stock
+# NodeNetworkReceiveErrs is a ratio (> 1% of packets) that a 10G link losing
+# tens of frames an hour never reaches; these count errors and read the
+# negotiated speed. Runbook: switch/README.md, "10G modules".
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: node-uplink-alerts
+  namespace: prometheus
+  labels:
+    release: prometheus
+spec:
+  groups:
+    - name: node-uplinks
+      rules:
+        - alert: NodeUplinkRxErrors
+          # Backtest, 2026-12-07..18: healthy links peaked at 5 in 6 h (top);
+          # middle's failing module crossed 10 at 2026-12-14 01:35 UTC, about
+          # 33 h before the switch reboot.
+          expr: |
+            increase(node_network_receive_errs_total{job="node-exporter",device=~"enp35s0f[01]"}[6h])
+              * on (instance) group_left (nodename) node_uname_info{job="node-exporter"}
+              > 10
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.nodename }} uplink {{ $labels.device }}: {{ $value | humanize }} receive errors in 6 h"
+            description: >-
+              {{ $labels.nodename }}'s 10G uplink is logging receive (CRC)
+              errors. On this cluster that has meant a failing copper SFP+
+              module: swap the module in its switch port (switch/README.md,
+              "10G modules"). Healthy links log 0-5 in 6 h.
+
+        - alert: NodeUplinkBelow10G
+          # The cabled port has carrier but negotiated under 10 Gbps. Middle
+          # sat at 1 Gbps from 2026-12-15 10:26 to 2026-12-18 01:45.
+          expr: |
+            (
+              node_network_speed_bytes{job="node-exporter",device=~"enp35s0f[01]"} * 8 < 10e9
+                and on (instance, device) node_network_carrier{job="node-exporter"} == 1
+            )
+              * on (instance) group_left (nodename) node_uname_info{job="node-exporter"}
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.nodename }} uplink {{ $labels.device }} is at {{ $value | humanize }}bit/s, not 10G"
+            description: >-
+              {{ $labels.nodename }}'s uplink renegotiated below 10 Gbps. It
+              still carries traffic, but Ceph recovery and anything else
+              crossing that node is capped. Usually the copper SFP+ module or
+              the cable (switch/README.md, "10G modules").
