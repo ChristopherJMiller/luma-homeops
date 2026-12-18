@@ -49,6 +49,7 @@ rbd() { kubectl -n rook exec "$TOOLS" -- rbd "$@"; }
    | `DAEMON_OLD_VERSION` | Some daemons lag the image tag (2026-09-20: 2 MDS on 19.2.5 while the rest is 19.2.6). Rook rolls MDS last and can leave them; a `kubectl rollout restart deploy/rook-ceph-mds-*` fixes it, which is safe *only* with `ceph fs status` showing the standby MDS active. | Low |
    | `RECENT_CRASH` | Listed until archived. **Read them before archiving** — `ceph crash ls-new` then `ceph crash info <id> \| jq -r .assert_msg`. The 2026-09-11 batch turned out to be `mon.t` losing its RocksDB store (`MonitorDBStore … failed to write to db`) and being silently failed over (#2661). `ceph crash archive-all` once understood. | Read first |
    | `BLUESTORE_SLOW_OP_ALERT` | SMR HDDs; chronic, see CLAUDE.md sharp edge #1. | Noise |
+   | `MDS_CLIENT_RECALL` | Until 2026-12 the satellites nfs-ganesha (`rook-satellites`) raised it most of the time, holding ~100k caps, its MDCACHE bound. `cephConfig.mds.mds_min_caps_working_set: "125000"` in `cluster/rook-cluster/cluster.yaml` now hides only that bounded set. If it fires now, a client holds **over 125k caps** and ignores recall: read `ceph tell mds.fs-pool-a session ls` (`num_caps`, `client_metadata`). Ganesha past 125k means its cache bound stopped holding (see `NfsGaneshaOverRequest`). | Read first |
 
    `RECENT_CRASH` within the last 24 h, or any code not in this table, is not advisory — keep going down the list.
 

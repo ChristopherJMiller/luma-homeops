@@ -41,6 +41,17 @@ spec:
       # images). 15% still warns before kubelet evicts pods (10% free) and
       # before a mon shuts itself down (mon_data_avail_crit, 5%).
       mon_data_avail_warn: "15"
+    mds:
+      # MDS_CLIENT_RECALL warns about a client that holds more than this many
+      # caps and ignores recall (default 10000). The satellites nfs-ganesha
+      # holds ~100,000 caps by design: its MDCACHE Entries_HWMark default,
+      # which Rook 1.19's CephNFS cannot change (luma 0b plan, Task 12). That
+      # kept the check raised ~94% of the time (2026-12), so HEALTH_WARN, and
+      # Argo's rook apps Degraded, hid new warnings. 125000 clears the bounded
+      # ganesha set and still warns past it, unlike a sticky mute, which would
+      # hide every client at any count. MDS_CACHE_OVERSIZED, _LATE_RELEASE,
+      # _SLOW_REQUEST and _TRIM stay as they are. Runtime option, no restart.
+      mds_min_caps_working_set: "125000"
   # Whether or not upgrade should continue even if a check fails
   # This means Ceph's status could be degraded and we don't recommend upgrading but you might decide otherwise
   # Use at your OWN risk
