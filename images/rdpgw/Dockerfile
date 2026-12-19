@@ -30,7 +30,7 @@
 # Builder: golang 1.26.9-trixie, the forgejo-runner pin (pushed 2026-10-10, past
 # the 2-week rule; 1.26.10 and 1.26.11 are too new). Not alpine: the fetch
 # needs git. Runtime: distroless static nonroot, the pages-relay pin.
-FROM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS build
+FROM golang:1.27.5-trixie@sha256:7431b4b97b9492df0caa432bb1ea7f2c82c7018d2f7a19ae682695d521b74ac2 AS build
 
 ENV RDPGW_COMMIT=80612a977d05d9cb4d2c339b8f1f306a3593195f \
     CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS= GOWORK=off
