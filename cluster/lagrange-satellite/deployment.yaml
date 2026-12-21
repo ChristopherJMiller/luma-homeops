@@ -83,7 +83,7 @@ spec:
         # exposes 8443 on the pod's eth0 and forwards through wg0. The
         # lagrange-admin Service selects on app=wg-gateway and lands here.
         - name: admin-proxy
-          image: alpine/socat:1.8.1.3@sha256:74a779f66fde2edfc94d0a310bf6d5605ebe24e2ef49997a8a78b69494be764d
+          image: alpine/socat:1.8.1.3@sha256:9377a8c05fe81402d2f68885eb417d485c02c1456b9ca6b8b60ce09064252908
           args:
             - -d
             - TCP-LISTEN:8443,reuseaddr,fork
