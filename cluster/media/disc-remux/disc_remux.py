@@ -29,7 +29,6 @@ docs/media.md, "Disc remux". Standard library only.
 from __future__ import annotations
 
 import argparse
-import ast
 import fcntl
 import json
 import os
@@ -146,21 +145,26 @@ def find_videos(job: Path) -> list[Path]:
     )
 
 
+_LSDVD_TITLE = re.compile(r"^Title: (\d+), Length: (\d+):(\d+):(\d+(?:\.\d+)?)", re.MULTILINE)
+
+
 def parse_lsdvd(text: str) -> list[Title]:
-    """`lsdvd -Oy` prints a Python literal: `lsdvd = {...}`."""
-    _, _, literal = text.partition("=")
-    data = ast.literal_eval(literal.strip())
-    return [Title(int(t["ix"]), float(t["length"])) for t in data.get("track", [])]
+    """lsdvd's plain listing: `Title: 04, Length: 00:32:17.533 Chapters: 19, ...`.
+
+    Not `-Oy`: that Python-literal output does not escape the disc's own
+    strings, and Baby Santa's Music Box's did not parse (2026-12-22). The
+    plain lines carry only numbers.
+    """
+    return [Title(int(n), int(h) * 3600 + int(mi) * 60 + float(sec))
+            for n, h, mi, sec in _LSDVD_TITLE.findall(text)]
 
 
 def list_titles(source: Path, run=subprocess.run) -> list[Title]:
-    proc = run(["lsdvd", "-Oy", str(source)], capture_output=True, text=True)
-    try:
-        titles = parse_lsdvd(proc.stdout)
-    except (SyntaxError, ValueError, KeyError, TypeError):
-        titles = []
+    proc = run(["lsdvd", str(source)], capture_output=True, text=True)
+    titles = parse_lsdvd(proc.stdout)
     if not titles:
-        raise NeedsAttention(f"lsdvd could not read {source.name}: {proc.stderr.strip()[-300:] or proc.returncode}")
+        said = (proc.stderr.strip() or proc.stdout.strip())[-300:]
+        raise NeedsAttention(f"lsdvd could not read {source.name} (exit {proc.returncode}): {said}")
     return titles
 
 
@@ -244,7 +248,13 @@ def verify(out: Path, expected: float, run=subprocess.run) -> None:
         raise NeedsAttention(f"the copy runs {got:.0f}s but the title is {expected:.0f}s")
     proc = run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-t", str(CHECK_SECONDS),
                 "-i", str(out), "-map", "0:v:0", "-f", "null", "-"], capture_output=True, text=True)
-    errors = [line for line in proc.stderr.splitlines() if line.strip()]
+    # Count what the decoder says. The null muxer also complains about the
+    # frame timestamps it is handed ("non monotonically increasing dts"):
+    # soft-telecined MPEG-2 on Matroska's millisecond clock does that on a
+    # clean copy (Language Nursery: 758 lines in 120 s, packet timestamps all
+    # in order, 2026-12-22). A disc that did not decrypt fails in the decoder
+    # ("[mpeg2video @ ...] ac-tex damaged", "invalid mb type").
+    errors = [line for line in proc.stderr.splitlines() if line.strip() and not line.startswith("[null @")]
     if proc.returncode != 0 or len(errors) > MAX_DECODE_ERRORS:
         raise NeedsAttention(
             f"the copy does not decode cleanly ({len(errors)} errors in {CHECK_SECONDS}s): the disc may "

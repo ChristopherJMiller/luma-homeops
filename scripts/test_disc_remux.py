@@ -40,16 +40,13 @@ m = importlib.util.module_from_spec(_spec)
 sys.modules["disc_remux"] = m
 _spec.loader.exec_module(m)
 
-LSDVD = """lsdvd = {
-  'device' : 'disc.iso',
-  'title' : 'BABY_MOZART',
-  'track' : [
-    { 'ix' : 1, 'length' : 31.000, 'vts_id' : 'DVDVIDEO-VTS', },
-    { 'ix' : 2, 'length' : 1842.533, 'vts_id' : 'DVDVIDEO-VTS', },
-    { 'ix' : 3, 'length' : 412.100, 'vts_id' : 'DVDVIDEO-VTS', },
-  ],
-  'longest_track' : 2,
-}
+LSDVD = """libdvdread: Attempting to retrieve all CSS keys
+Disc Title: BABY_MOZART
+Title: 01, Length: 00:00:31.000 Chapters: 01, Cells: 01, Audio streams: 01, Subpictures: 00
+Title: 02, Length: 00:30:42.533 Chapters: 12, Cells: 12, Audio streams: 02, Subpictures: 01
+Title: 03, Length: 00:06:52.100 Chapters: 01, Cells: 01, Audio streams: 01, Subpictures: 00
+
+Longest track: 02
 """
 
 
@@ -62,6 +59,14 @@ def T(n, s):
 
 def test_parse_lsdvd():
     assert m.parse_lsdvd(LSDVD) == [T(1, 31.0), T(2, 1842.533), T(3, 412.1)]
+
+
+def test_parse_lsdvd_ignores_the_discs_own_strings():
+    # -Oy (a Python literal) did not survive Baby Santa's Music Box; the plain
+    # listing's title lines are only numbers, whatever the disc calls itself.
+    text = "Disc Title: BABY_SANTA'S \"MUSIC\" BOX\n" + LSDVD.split("\n", 2)[2]
+    assert m.parse_lsdvd(text) == [T(1, 31.0), T(2, 1842.533), T(3, 412.1)]
+    assert m.parse_lsdvd("libdvdread: Can't open disc\n") == []
 
 
 def test_choose_takes_the_longest_title():
@@ -158,8 +163,9 @@ def test_remux_command_copies_everything_and_flacs_dvd_lpcm():
 class FakeRun:
     """Answers lsdvd / ffprobe / ffmpeg like the real tools, from canned results."""
 
-    def __init__(self, duration="1840.1", decode_errors=0, ffmpeg_rc=0):
+    def __init__(self, duration="1840.1", decode_errors=0, ffmpeg_rc=0, muxer_noise=0):
         self.duration, self.decode_errors, self.ffmpeg_rc = duration, decode_errors, ffmpeg_rc
+        self.muxer_noise = muxer_noise
         self.calls = []
 
     def __call__(self, cmd, **kw):
@@ -173,7 +179,10 @@ class FakeRun:
         if tool == "ffprobe":
             return SimpleNamespace(returncode=0, stdout=self.duration + "\n", stderr="")
         if tool == "ffmpeg" and cmd[-1] == "-":  # the decode check
-            return SimpleNamespace(returncode=0, stdout="", stderr="[mpeg2video] ac-tex damaged\n" * self.decode_errors)
+            noise = ("[null @ 0x55aa3ae4b000] Application provided invalid, non monotonically increasing "
+                     "dts to muxer in stream 0: 1235 >= 1235\n") * self.muxer_noise
+            return SimpleNamespace(returncode=0, stdout="",
+                                   stderr=noise + "[mpeg2video @ 0x55aa] ac-tex damaged at 4 2\n" * self.decode_errors)
         if tool == "ffmpeg":
             if self.ffmpeg_rc == 0:
                 Path(cmd[-1]).write_bytes(b"mkv")
@@ -212,6 +221,13 @@ def test_remux_rejects_a_copy_that_does_not_decode(tmp_path):
     job = disc_job(tmp_path)
     with pytest.raises(m.NeedsAttention, match="encrypted or damaged"):
         m.remux(m.Choice(job, T(2, 1842.5)), job / "out.mkv", FakeRun(decode_errors=400), roomy)
+
+
+def test_remux_accepts_a_clean_copy_the_null_muxer_complains_about(tmp_path):
+    # Language Nursery, 2026-12-22: 758 such lines in 120 s, packets in order.
+    job = disc_job(tmp_path)
+    out = job / "out.mkv"
+    assert m.remux(m.Choice(job, T(2, 1842.5)), out, FakeRun(muxer_noise=758), roomy) == out
 
 
 def test_remux_waits_for_disk_space(tmp_path):

@@ -27,7 +27,7 @@ grab (by hand) ──▶ SABnzbd category `disc` ──▶ /incomplete/disc-done
                                                         │
              disc-remux CronJob, every 5 min, drains ◀──┘   (and /media/complete/disc/)
                1. find the disc: each VIDEO_TS folder's parent, each .iso
-               2. pick the feature: the longest title (lsdvd -Oy)
+               2. pick the feature: the longest title (lsdvd, plain listing)
                3. ffmpeg -f dvdvideo -title N … -c copy
                     → /media/complete/disc-remux/<job>/<job>.mkv(.part)   (HDD, written once)
                4. check it: duration ≥ 90% of the title; the first 120 s decode
