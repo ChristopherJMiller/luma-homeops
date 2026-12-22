@@ -238,7 +238,7 @@ There is no `luma-vault` Secret in phase 1. The connections vault key arrives wi
   Tasks 2 and 4 name each one by these labels.
 
 - [x] **Step 1 (Chris): set the account's monthly spend limit to $170** (D21; the Console sets none per key). *Done 2026-12-22.*
-- [ ] **Step 2 (Chris): create one API key, `luma-gateway`,** scoped to one workspace (not the organization; an organization-scoped key would need `anthropic-workspace-id` on every request), and save it in the password manager. *Created 2026-12-22 in the Default workspace, expiring 2027-12-22; Chris renames it `luma-gateway`, the name the reconcile looks up (Task 7 Step 2).*
+- [ ] **Step 2 (Chris): create one API key, `luma-gateway`,** scoped to one workspace (not the organization; an organization-scoped key would need `anthropic-workspace-id` on every request), and save it in the password manager. *Created 2026-12-22 in the Default workspace, expiring 2027-12-22; renamed `luma-gateway` the same day (Chris confirmed), the name the reconcile looks up (Task 7 Step 2).*
 - [ ] **Step 3 (Chris): create the org Admin key** `luma-usage-reconcile` (Console → Settings → Admin keys; this needs the org admin role), and save it in the password manager. It is mounted by one CronJob only (H13).
 - [ ] **Step 4 (Chris): create the B2 key** `galaxy-acid-luma`:
   - bucket `galaxy-cluster-backups`, name prefix `spilo/acid-luma/`;
