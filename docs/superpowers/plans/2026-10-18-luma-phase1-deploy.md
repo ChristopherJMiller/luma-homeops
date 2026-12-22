@@ -422,11 +422,11 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
       - `kubeconform -strict` passes on all three objects, and pre-commit passes;
       - a dry run in the pinned netshoot (uid 65532, read-only root, no capabilities) through the pinned gateway (the same restrictions) ran every step: against product fakeanthropic, L5's four steps passed and the fake's binding 400 came back verbatim; against a mock reporting cache usage, all twelve result lines passed.
       - The upstream requests carried the route's key as `x-api-key`, never the bearer, and the `anthropic-beta` values arrived intact.
-- [ ] **Step 2: Run it.**
+- [x] **Step 2: Run it.**
   - `kubectl apply -f docs/luma/spike-live-job.yaml`, then `Monitor` on `kubectl -n luma-system logs -f job/luma-spike-live -c probe` until it exits.
   - Then `kubectl delete -f docs/luma/spike-live-job.yaml` (the TTL is the backstop for the Job; the delete removes the two ConfigMaps).
   - Expected: five `SPIKE` groups, at a cost under $0.10 on the gateway key. Note the run's UTC date (`date -u +%F`): Task 7 Step 9 reconciles that day (D10).
-- [ ] **Step 3: Record and branch.** Write the results, and the run's UTC date, into luma `docs/spikes/phase-1.md` §L, and apply each branch in the luma repo **before its Task 26b** (its Step 0 is the gate).
+- [x] **Step 3: Record and branch.** Write the results, and the run's UTC date, into luma `docs/spikes/phase-1.md` §L, and apply each branch in the luma repo **before its Task 26b** (its Step 0 is the gate).
 
   | Result | Branch |
   |---|---|
@@ -438,7 +438,24 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
   | L5 edited replay not 400 | Record it. The nightly replay then cannot see drops, and the gateway's main-class 400 alert (Task 9) is the only detector; note it in `docs/luma.md`. |
   | L5 error message | Copy it verbatim into product fakeanthropic `BindingErrorText`, and into this plan's `LumaThinkingBinding` annotation. Keep luma `protocol/fixtures/binding-error.txt` a substring of the live text; if it isn't, the fixture changes to a substring the live text has (product 26b Step 0; D19). |
   | L5 `count_tokens` not 400 on the edited replay | Product Task 27 drops the free pre-pass and keeps only the paid replay. |
-- [ ] **Step 4: Commit** the Job and script here (`git add docs/luma/ && git commit -m "luma: live spike job (TTL, cache read, detect usage, effort arms, thinking binding)"`), and the spike record in the luma repo.
+  - **Ran 2026-12-22 (UTC)**, after Task 2's partial seal (`b8814563`). Chris was away and had approved setting things up. The apply raised no PSS warning. 13 `SPIKE` lines, then `kubectl delete -f` (both ConfigMaps and the Job).
+    - The Job ended Failed with exit 2: the two L4 arms, as designed (the exit status is the FAIL count).
+    - Estimated cost about $0.013 at the overlay's Haiku rates. Task 7 Step 9 reconciles **2026-12-22**.
+    - Afterwards the P7 baseline was unchanged except for the new `luma` Application.
+  - **Results** (full record: luma `docs/spikes/phase-1.md` section L, `6f9b3a6`):
+    - L1 PASS (16,106 tokens written at 1h) and L2 PASS (16,106 read).
+    - L3: `input`, `input_cache_read`, `input_cache_write`, `output`.
+    - L4: both arms kept the whole 32,886-token prefix. Whether either raised output is unknown: the control at `low` already spent all 1024 `max_tokens` on thinking, so every arm stopped at the cap. Phase 2 reruns L4 with `max_tokens` ≥ 8K.
+    - L5: all four steps PASS.
+  - **L5's text, for `LumaThinkingBinding`'s annotation (Task 9)**, verbatim from this run:
+
+    ```
+    messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to "drop_block". Content before this block differs from when it was created, first at `messages.0.content.0`.
+    ```
+
+    The fixed clause up to `"drop_block".` equals product fakeanthropic's `BindingErrorText`. The last sentence names the request's own first differing path; the fake omits it.
+  - **Branches:** L1/L2 PASS, so there is no TTL change. The L5 text needed no fixture change. `count_tokens` returned 400, so product Task 27 keeps its pre-pass. L4 is recorded for phase 2. Product Task 26b's Step 0 gate is met.
+- [x] **Step 4: Commit** the Job and script here (`git add docs/luma/ && git commit -m "luma: live spike job (TTL, cache read, detect usage, effort arms, thinking binding)"`), and the spike record in the luma repo.
 
 ### Task 4: `acid-luma`, Postgres with a sync standby, WAL-G PITR, a canary and a logical backup
 
