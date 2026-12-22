@@ -1,0 +1,515 @@
+---
+# Luma's live spikes L1-L5 (deploy plan Task 3, H6): hand-applied, then
+# deleted (S2 exception 2). Every request goes out on the gateway key (D21),
+# through the pinned agentgateway (luma Makefile AGENTGATEWAY_IMAGE at
+# stage-1a) running the canonical config at stage-1a, cut to the `ci` route.
+#
+#   kubectl apply -f docs/luma/spike-live-job.yaml
+#   kubectl -n luma-system logs -f job/luma-spike-live -c probe
+#   kubectl delete -f docs/luma/spike-live-job.yaml
+#
+# The two ConfigMaps are generated, never edited by hand (regenerate both
+# after changing spike-live.sh):
+#   t=$(mktemp -d)
+#   git -C ~/Repos/luma show stage-1a:test/gateway/agentgateway.yaml \
+#     | sed -e 's/__UPSTREAM_HOST__/api.anthropic.com/g' -e 's/__UPSTREAM_PORT__/443/g' -e 's/__UPSTREAM_TLS__/{}/g' \
+#     | yq 'del(.routes[] | select(.name == "interactive"))' > "$t/spike-gateway.yaml"
+#   kubectl -n luma-system create configmap luma-spike-gateway \
+#     --from-file=config.yaml="$t/spike-gateway.yaml" --dry-run=client -o yaml
+#   kubectl -n luma-system create configmap luma-spike-script \
+#     --from-file=spike-live.sh=docs/luma/spike-live.sh --dry-run=client -o yaml
+#
+# Both containers are PSS restricted (the namespace enforces baseline and
+# warns at restricted, H1). The pod needs Secrets luma-anthropic (key
+# ANTHROPIC_KEY_CI only) and luma-internal (key GATEWAY_TOKEN_CI only).
+apiVersion: v1
+data:
+  config.yaml: |
+    # agentgateway v1.6.0, standalone: Luma's gateway in front of the Anthropic
+    # Messages API. This is the canonical config (Spike G, docs/spikes/phase-1.md
+    # section G). Task 26b renders it into the chart, test/chart diffs the two, and
+    # the deploy plan runs it against the live API. See README.md here.
+    #
+    # The upstream is never written in. Every consumer replaces these tokens
+    # textually before the file is loaded:
+    #   api.anthropic.com  the upstream host: the fake in tests, the API live
+    #   443  its port
+    #   {}   `{}` for TLS with the system roots, `null` for plain
+    #                      http. agentgateway has no boolean TLS switch: TLS is on
+    #                      exactly when a backendTLS policy is present, and a
+    #                      hostOverride turns the provider's default TLS off.
+    # Drop a route with `yq 'del(.routes[] | select(.name == "interactive"))'`.
+    #
+    # The whole file, comments included, goes through shellexpand: no dollar
+    # sign except the two bearer variables. `config:` is read at startup only,
+    # except modelCatalog.
+    config:
+      adminAddr: 127.0.0.1:15000
+      statsAddr: 0.0.0.0:15020
+      readinessAddr: 0.0.0.0:15021
+      metrics:
+        fields:
+          # Each label is its header only when the value is in the label's fixed
+          # set; anything else, a missing or repeated header included, is
+          # "other". `\z` anchors the end: a dollar sign would be shell-expanded.
+          # request_class is the set of classes the pinned CLI sends (Spike S9,
+          # REQUEST_CLASSES in conductor/src/spike-results.ts).
+          add:
+            person: 'default(request.headers.join()["x-luma-person"], "").with(v, v.matches("^u_[0-9a-f]{10}\\z") ? v : "other")'
+            agent: 'default(request.headers.join()["x-luma-agent"], "").with(v, v.matches("^[a-z][a-z0-9-]{0,31}\\z") ? v : "other")'
+            tier: 'default(request.headers.join()["x-luma-tier"], "").with(v, v in ["fast", "smart", "deep"] ? v : "other")'
+            source: 'default(request.headers.join()["x-luma-source"], "").with(v, v in ["web", "ci"] ? v : "other")'
+            request_class: 'default(request.headers.join()["x-claude-code-request-class"], "").with(v, v in ["main", "auxiliary", "compaction", "subagent"] ? v : "other")'
+      # A price overlay, USD per million tokens. The gateway's dollars are
+      # informational; the ledger is Core's. A model is listed only with its full
+      # rate set (claude-sonnet-5-5 and claude-opus-5-5 are not, yet).
+      modelCatalog:
+        - inline:
+            providers:
+              anthropic:
+                models:
+                  claude-haiku-5-5:
+                    # cacheWrite is the 1h write rate.
+                    rates: {input: "0.10", output: "0.50", cacheRead: "0.01", cacheWrite: "0.20"}
+                    tiers:
+                      - contextOver: 100000
+                        rates: {input: "0.50", output: "2.50", cacheRead: "0.05", cacheWrite: "1.00"}
+    frontendPolicies:
+      http:
+        maxBufferSize: 33554432 # 32 MiB: the API's request limit
+    gateways:
+      default:
+        port: 8080
+    # One route per Anthropic workspace (P16). A route matches only the exact
+    # paths it serves: an ai.routes path that is not listed is parsed as OpenAI
+    # completions, so anything else must not reach the backend at all.
+    routes:
+      - name: ci
+        matches:
+          - path: {exact: /ci/v1/messages}
+          - path: {exact: /ci/v1/messages/count_tokens}
+        policies:
+          apiKey:
+            mode: strict
+            keys:
+              - key: $GATEWAY_TOKEN_CI
+          transformations:
+            request:
+              set:
+                ":path": 'request.pathAndQuery.stripPrefix("/ci")'
+          timeout:
+            responseIdleTimeout: 300s
+          ai:
+            routes:
+              /v1/messages: detect
+              /v1/messages/count_tokens: anthropicTokenCount
+        backends:
+          - ai:
+              name: anthropic
+              provider:
+                anthropic: {}
+              hostOverride: api.anthropic.com:443
+              policies:
+                backendTLS: {}
+                backendAuth:
+                  key:
+                    file: /run/secrets/anthropic/ci
+kind: ConfigMap
+metadata:
+  name: luma-spike-gateway
+  namespace: luma-system
+---
+apiVersion: v1
+data:
+  spike-live.sh: |
+    #!/usr/bin/env bash
+    # Luma's live spikes L1-L5 (deploy plan Task 3; product spec section 17): the
+    # real-API halves of Spikes G and S. The probe container of job/luma-spike-live
+    # runs this against the pinned agentgateway's `ci` route on 127.0.0.1, so
+    # every request goes out on the gateway key (D21).
+    #
+    # Each result is one line:
+    #   SPIKE <id> PASS|FAIL <name>=<number> ...
+    # Lines print names and numbers only, except L5's API error type and
+    # message, which are not content. Every prompt is synthetic.
+    #
+    # Env: GATEWAY_TOKEN_CI (required). SPIKE_GATEWAY, SPIKE_METRICS, SPIKE_READY
+    # and SPIKE_MODEL override the defaults below (a local dry run against
+    # fakeanthropic uses them). Exit status: the number of FAIL lines (0: all
+    # passed), or 100 if the gateway never became ready.
+    set -euo pipefail
+
+    : "${GATEWAY_TOKEN_CI:?GATEWAY_TOKEN_CI is required}"
+    base=${SPIKE_GATEWAY:-http://127.0.0.1:8080/ci}
+    metrics=${SPIKE_METRICS:-http://127.0.0.1:15020/metrics}
+    ready=${SPIKE_READY:-http://127.0.0.1:15021/healthz/ready}
+    model=${SPIKE_MODEL:-claude-haiku-5-5}
+    binding_beta=thinking-binding-controls-2026-08-01
+    effort_beta=mid-conversation-output-config-2026-07-01
+
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    # The bearer goes in a header file, never on a command line.
+    (umask 077 && printf 'Authorization: Bearer %s\n' "$GATEWAY_TOKEN_CI" >"$work/auth.h")
+
+    fails=0
+    result() { # result <id> <ok: 1|0> <name=number ...>
+      local id=$1 ok=$2
+      shift 2
+      if [[ $ok == 1 ]]; then
+        echo "SPIKE $id PASS $*"
+      else
+        echo "SPIKE $id FAIL $*"
+        fails=$((fails + 1))
+      fi
+    }
+
+    for _ in $(seq 1 60); do
+      curl -fsS -o /dev/null "$ready" 2>/dev/null && break
+      sleep 1
+    done
+    if ! curl -fsS -o /dev/null "$ready" 2>/dev/null; then
+      echo "SPIKE setup FAIL gateway_ready=0"
+      exit 100
+    fi
+
+    # A fresh run id, so this run writes its own cache entries.
+    run=$(head -c8 /dev/urandom | od -An -tx1 | tr -d ' \n')
+
+    # filler <lines> <tag>: synthetic reference text, about 20 tokens a line.
+    filler() {
+      awk -v n="$1" -v tag="$2" 'BEGIN {
+        split("amber birch cedar delta ember fjord garnet harbor iris juniper kestrel lumen maple nectar orchid pebble quartz river sable thistle umber violet willow yarrow zephyr", w, " ")
+        for (i = 1; i <= n; i++) {
+          line = tag " entry " i ":"
+          for (j = 0; j < 12; j++) line = line " " w[(i * 7 + j * 3) % 25 + 1]
+          print line "."
+        }
+      }'
+    }
+
+    # post <name> <path> <body file> [beta]: POST through the gateway. The body
+    # lands in $work/<name>.out; prints the HTTP status (000: no answer). Retries
+    # twice on 429, 5xx and 529, and on an in-stream overloaded_error.
+    post() {
+      local name=$1 path=$2 body=$3 beta=${4:-} status attempt
+      local args=(-sS -o "$work/$name.out" -w '%{http_code}' --max-time 180 -X POST "$base$path"
+        -H "@$work/auth.h" -H 'content-type: application/json' -H 'anthropic-version: 2023-06-01'
+        --data-binary "@$body")
+      [[ -n $beta ]] && args+=(-H "anthropic-beta: $beta")
+      for attempt in 1 2 3; do
+        status=$(curl "${args[@]}" 2>/dev/null) || status=000
+        case $status in
+        429 | 5?? | 000) ;;
+        200) grep -q '"overloaded_error"' "$work/$name.out" || break ;;
+        *) break ;;
+        esac
+        ((attempt < 3)) && sleep $((attempt * 5))
+      done
+      echo "$status"
+    }
+
+    # message <name>: a streamed reply as one message: message_start's message,
+    # its content rebuilt from the deltas, message_delta's usage merged in, and
+    # an in-stream error as .error.
+    message() {
+      sed -n 's/^data: //p' "$work/$1.out" | jq -s '
+        (map(select(.type == "message_start"))[0].message // {}) as $m
+        | reduce .[] as $e ($m + {content: []};
+          if $e.type == "content_block_start" then .content[$e.index] = $e.content_block
+          elif $e.type == "content_block_delta" then
+            if $e.delta.type == "text_delta" then .content[$e.index].text += $e.delta.text
+            elif $e.delta.type == "thinking_delta" then .content[$e.index].thinking += $e.delta.thinking
+            elif $e.delta.type == "signature_delta" then .content[$e.index].signature = ((.content[$e.index].signature // "") + $e.delta.signature)
+            else . end
+          elif $e.type == "message_delta" then .usage += ($e.usage // {}) | .stop_reason = ($e.delta.stop_reason // .stop_reason)
+          elif $e.type == "error" then .error = $e.error
+          else . end)
+        | .content |= map(with_entries(select(.value != null)))'
+    }
+
+    # usage <message json>: its numeric usage fields, flattened, as name=number.
+    usage() {
+      jq -r '[.usage // {} | paths(numbers) as $p | "\($p | map(tostring) | join("."))=\(getpath($p))"] | join(" ")' <<<"$1"
+    }
+
+    # err_type <name>: a non-200 reply's error type (a name, not content).
+    err_type() { jq -r '.error.type // "none"' "$work/$1.out" 2>/dev/null || echo unparsed; }
+
+    # ---- L1 ttl_1h and L2 identical_read: the 1h TTL write, then its read ----
+    filler 300 "ref-$run" >"$work/system.txt"
+    jq -n --rawfile sys "$work/system.txt" --arg model "$model" '{
+      model: $model, max_tokens: 16, stream: true,
+      system: [{type: "text", text: $sys, cache_control: {type: "ephemeral", ttl: "1h"}}],
+      messages: [{role: "user", content: "Reply with the single word: ready."}]
+    }' >"$work/l1.json"
+
+    status=$(post l1 /v1/messages "$work/l1.json")
+    if [[ $status == 200 ]]; then
+      m=$(message l1)
+      w1h=$(jq '.usage.cache_creation.ephemeral_1h_input_tokens // 0' <<<"$m")
+      result L1.ttl_1h "$([[ $w1h -gt 0 ]] && echo 1 || echo 0)" "status=200 $(usage "$m")"
+    else
+      result L1.ttl_1h 0 "status=$status error_type=$(err_type l1)"
+    fi
+
+    status=$(post l2 /v1/messages "$work/l1.json")
+    if [[ $status == 200 ]]; then
+      m=$(message l2)
+      read2=$(jq '.usage.cache_read_input_tokens // 0' <<<"$m")
+      result L2.identical_read "$([[ $read2 -gt 0 ]] && echo 1 || echo 0)" "status=200 $(usage "$m")"
+    else
+      result L2.identical_read 0 "status=$status error_type=$(err_type l2)"
+    fi
+
+    # ---- L3 detect_usage (informational: Spike G alone decides the route type) ----
+    if types=$(curl -fsS "$metrics" 2>/dev/null | grep -o 'gen_ai_token_type="[^"]*"' | sed 's/.*="\(.*\)"/\1/' | sort -u | paste -sd, -); then :; else types=; fi
+    result L3.detect_usage "$([[ -n $types ]] && echo 1 || echo 0)" "gen_ai_token_type=${types:-none}"
+
+    # ---- L4 effort: does an effort change keep the cache, and raise output? ----
+    # The base: effort low, its own ~6K-token system prompt, and a ~6K-token
+    # history whose last user message holds the 1h breakpoint. Warmed twice.
+    filler 300 "ctx-$run" >"$work/system4.txt"
+    for t in 1 2 3 4 5; do filler 60 "note-$t-$run" >"$work/hist$t.txt"; done
+    jq -n --rawfile sys "$work/system4.txt" --arg model "$model" \
+      --rawfile h1 "$work/hist1.txt" --rawfile h2 "$work/hist2.txt" --rawfile h3 "$work/hist3.txt" \
+      --rawfile h4 "$work/hist4.txt" --rawfile h5 "$work/hist5.txt" '{
+      model: $model, max_tokens: 16, stream: true,
+      thinking: {type: "adaptive"}, output_config: {effort: "low"},
+      system: [{type: "text", text: $sys}],
+      messages: (
+        [$h1, $h2, $h3, $h4] | map(
+          {role: "user", content: [{type: "text", text: ("Keep these notes.\n" + .)}]},
+          {role: "assistant", content: [{type: "text", text: "Noted."}]})
+      ) + [{role: "user", content: [{type: "text", text: ("Keep these notes too.\n" + $h5),
+        cache_control: {type: "ephemeral", ttl: "1h"}}]}]
+    }' >"$work/l4-base.json"
+
+    post l4-warm1 /v1/messages "$work/l4-base.json" >/dev/null
+    status=$(post l4-warm2 /v1/messages "$work/l4-base.json")
+    warm=0
+    if [[ $status == 200 ]]; then
+      m=$(message l4-warm2)
+      warm=$(jq '.usage.cache_read_input_tokens // 0' <<<"$m")
+      result L4.warm "$([[ $warm -gt 0 ]] && echo 1 || echo 0)" "status=200 $(usage "$m")"
+    else
+      result L4.warm 0 "status=$status error_type=$(err_type l4-warm2)"
+    fi
+
+    # Then one new question that invites reasoning, in three arms.
+    question='Across all the notes above, which single word appears most often? Reason it through, then name the word.'
+    arm() { # arm <name> <jq filter on the base> [beta]
+      jq --arg q "$question" '.max_tokens = 1024
+        | .messages += [{role: "assistant", content: [{type: "text", text: "Noted."}]},
+          {role: "user", content: [{type: "text", text: $q}]}]' "$work/l4-base.json" | jq "$2" >"$work/$1.json"
+      post "$1" /v1/messages "$work/$1.json" "${3:-}"
+    }
+    control_out=-1
+    for name in control_low arm_system arm_toplevel; do
+      case $name in
+      control_low) status=$(arm "$name" '.') ;;
+      arm_system) status=$(arm "$name" '.messages += [{role: "system", content: [], output_config: {effort: "medium"}}]' "$effort_beta") ;;
+      arm_toplevel) status=$(arm "$name" '.output_config.effort = "medium"') ;;
+      esac
+      if [[ $status != 200 ]]; then
+        result "L4.$name" 0 "status=$status error_type=$(err_type "$name")"
+        continue
+      fi
+      m=$(message "$name")
+      cread=$(jq '.usage.cache_read_input_tokens // 0' <<<"$m")
+      out=$(jq '.usage.output_tokens // 0' <<<"$m")
+      kept=$(awk -v r="$cread" -v w="$warm" 'BEGIN { print (w > 0 && r >= 0.9 * w) ? 1 : 0 }')
+      if [[ $name == control_low ]]; then
+        control_out=$out
+        result "L4.$name" "$kept" "status=200 warm_prefix=$warm $(usage "$m")"
+      else
+        raised=$([[ $control_out -ge 0 && $out -gt $control_out ]] && echo 1 || echo 0)
+        ok=$([[ $kept == 1 && $raised == 1 ]] && echo 1 || echo 0)
+        result "L4.$name" "$ok" "status=200 warm_prefix=$warm cache_kept=$kept output_above_control=$raised $(usage "$m")"
+      fi
+    done
+
+    # ---- L5 thinking_binding: capture, honest replay, edited replay, count_tokens ----
+    q1='What is 17*23? Think it through, then answer with just the number.'
+    jq -n --arg model "$model" --arg q "$q1" '{
+      model: $model, max_tokens: 512, stream: true,
+      thinking: {type: "adaptive"}, output_config: {effort: "max"},
+      messages: [{role: "user", content: $q}]
+    }' >"$work/l5-capture.json"
+    status=$(post l5-capture /v1/messages "$work/l5-capture.json" "$binding_beta")
+    captured=0
+    if [[ $status == 200 ]]; then
+      m=$(message l5-capture)
+      jq '.content' <<<"$m" >"$work/l5-assistant.json"
+      signed=$(jq '[.[] | select(.type == "thinking" and ((.signature // "") | length) > 0)] | length' "$work/l5-assistant.json")
+      sig_len=$(jq '[.[] | select(.type == "thinking") | (.signature // "") | length] | max // 0' "$work/l5-assistant.json")
+      captured=$([[ $signed -gt 0 ]] && echo 1 || echo 0)
+      result L5.capture "$captured" "status=200 signed_thinking_blocks=$signed signature_chars=$sig_len $(usage "$m")"
+    else
+      result L5.capture 0 "status=$status error_type=$(err_type l5-capture)"
+    fi
+
+    if [[ $captured == 1 ]]; then
+      # replay <first user message>: [user, the captured assistant verbatim, user "ok"],
+      # error mode. No tools are declared, so no tool_choice (none could run).
+      replay() {
+        jq -n --arg model "$model" --arg q "$1" --slurpfile a "$work/l5-assistant.json" '{
+          model: $model, max_tokens: 64, stream: true,
+          thinking: {type: "adaptive", block_binding: {prefix_mismatch_behavior: "error"}},
+          messages: [{role: "user", content: $q}, {role: "assistant", content: $a[0]}, {role: "user", content: "ok"}]
+        }'
+      }
+      replay "$q1" >"$work/l5-honest.json"
+      status=$(post l5-honest /v1/messages "$work/l5-honest.json" "$binding_beta")
+      if [[ $status == 200 ]]; then
+        m=$(message l5-honest)
+        tr=$(jq '(.input_transformations // []) | length' <<<"$m")
+        has=$(jq 'has("input_transformations")' <<<"$m")
+        result L5.honest_replay "$([[ $tr == 0 ]] && echo 1 || echo 0)" "status=200 input_transformations_present=$has input_transformations=$tr"
+      else
+        result L5.honest_replay 0 "status=$status error_type=$(err_type l5-honest)"
+      fi
+
+      # One character of the first user message changed.
+      replay "${q1%.}!" >"$work/l5-edited.json"
+      status=$(post l5-edited /v1/messages "$work/l5-edited.json" "$binding_beta")
+      result L5.edited_replay "$([[ $status == 400 ]] && echo 1 || echo 0)" "status=$status error_type=$(err_type l5-edited)"
+      if [[ $status != 200 ]]; then
+        echo "SPIKE L5.edited_replay_message $(jq -r '.error.message // "none"' "$work/l5-edited.out" 2>/dev/null || echo unparsed)"
+      fi
+
+      # The free pre-pass: count_tokens on the edited replay, same beta.
+      jq 'del(.max_tokens, .stream)' "$work/l5-edited.json" >"$work/l5-count.json"
+      status=$(post l5-count /v1/messages/count_tokens "$work/l5-count.json" "$binding_beta")
+      result L5.count_tokens "$([[ $status == 400 ]] && echo 1 || echo 0)" "status=$status error_type=$(err_type l5-count)"
+    else
+      result L5.honest_replay 0 "skipped=1"
+      result L5.edited_replay 0 "skipped=1"
+      result L5.count_tokens 0 "skipped=1"
+    fi
+
+    echo "SPIKE done fails=$fails run_utc=$(date -u +%F)"
+    exit "$fails"
+kind: ConfigMap
+metadata:
+  name: luma-spike-script
+  namespace: luma-system
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: luma-spike-live
+  namespace: luma-system
+  labels:
+    app.kubernetes.io/name: luma-spike-live
+    app.kubernetes.io/part-of: luma
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: luma-spike-live
+        app.kubernetes.io/part-of: luma
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # A native sidecar: the probe starts once the gateway is ready, and
+        # the pod finishes when the probe exits.
+        - name: gateway
+          image: ghcr.io/agentgateway/agentgateway:v1.6.0@sha256:9d3e6044ddcdc0878b1787f77bd401252b95e22684203fb5e874c4c42d2ed90c
+          restartPolicy: Always
+          args: ["-f", "/etc/agentgateway/config.yaml"]
+          env:
+            - name: GATEWAY_TOKEN_CI
+              valueFrom:
+                secretKeyRef:
+                  name: luma-internal
+                  key: GATEWAY_TOKEN_CI
+          volumeMounts:
+            - name: gateway-config
+              mountPath: /etc/agentgateway
+              readOnly: true
+            - name: anthropic
+              mountPath: /run/secrets/anthropic
+              readOnly: true
+          startupProbe:
+            httpGet:
+              path: /healthz/ready
+              port: 15021
+            periodSeconds: 1
+            failureThreshold: 60
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+      containers:
+        - name: probe
+          image: nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a
+          command: ["bash", "/spike/spike-live.sh"]
+          env:
+            - name: GATEWAY_TOKEN_CI
+              valueFrom:
+                secretKeyRef:
+                  name: luma-internal
+                  key: GATEWAY_TOKEN_CI
+          volumeMounts:
+            - name: spike-script
+              mountPath: /spike
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+      volumes:
+        - name: gateway-config
+          configMap:
+            name: luma-spike-gateway
+        - name: anthropic
+          secret:
+            secretName: luma-anthropic
+            items:
+              - key: ANTHROPIC_KEY_CI
+                path: ci
+        - name: spike-script
+          configMap:
+            name: luma-spike-script
+            defaultMode: 0555
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi

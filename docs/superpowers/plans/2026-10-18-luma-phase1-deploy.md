@@ -383,7 +383,7 @@ There is no `luma-vault` Secret in phase 1. The connections vault key arrives wi
 
 The pod finishes when the probe exits. The script builds a synthetic system prompt of about 6,000 tokens of generated filler, and uses streamed `claude-haiku-5-5` requests.
 
-- [ ] **Step 1: Write the Job file and script.** Build the filled gateway config as above, then generate both ConfigMaps into the Job file. Each script output line is `SPIKE <id> PASS|FAIL <numbers>`.
+- [x] **Step 1: Write the Job file and script.** Build the filled gateway config as above, then generate both ConfigMaps into the Job file. Each script output line is `SPIKE <id> PASS|FAIL <numbers>`.
   - **L1 `ttl_1h`:** the request carries `cache_control: {type: ephemeral, ttl: "1h"}`, `max_tokens: 16`. PASS if `message_start.message.usage.cache_creation.ephemeral_1h_input_tokens > 0`.
   - **L2 `identical_read`:** the same body sent again. PASS if `cache_read_input_tokens > 0`.
   - **L3 `detect_usage`** (informational: **Spike G alone decides the route type**): curl `127.0.0.1:15020/metrics` and print which `gen_ai_token_type` values appeared.
@@ -398,6 +398,20 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
     2. **Honest replay** `[user, assistant(verbatim), user "ok"]`, with `anthropic-beta: thinking-binding-controls-2026-08-01`, `thinking.block_binding.prefix_mismatch_behavior: "error"`, `tool_choice: {type: "none"}` and `max_tokens: 64`. PASS if 200 and `input_transformations` is absent or empty.
     3. **Edited replay** (one character of the first user message changed). PASS if 400. Print the error's `type` and its `message`.
     4. **`count_tokens` pre-pass** of the edited replay with the same beta: print the status.
+  - **Written 2026-12-22, not yet run** (decided while writing; the plan was silent or is amended here):
+    - **The replays send no `tool_choice`.** They declare no tools, so no tool can run. The preserved-thinking probe sets `tool_choice: none` only on requests that declare tools, and a 400 for an unrelated reason would read as an L5 "Stop".
+    - **The capture asks at `effort: max`** (with `thinking: {type: adaptive}`, `max_tokens: 512`), as the preserved-thinking probe mints: a short turn at the default effort often carries no thinking.
+    - **L4's shape.** Its own ~6K-token system prompt, and a history of five synthetic note blocks (~6K tokens) whose last user message holds the 1h breakpoint. The arms append the assistant's "Noted." and the question. `arm_system`'s `role: "system"` message trails the question, where product Spike S15 saw the CLI put it. The warm prefix is the second warm request's `cache_read_input_tokens`.
+    - **Output.** The ids are `L1.ttl_1h`, `L2.identical_read`, `L3.detect_usage`, `L4.{warm,control_low,arm_system,arm_toplevel}` and `L5.{capture,honest_replay,edited_replay,count_tokens}`, plus `L5.edited_replay_message` (the API's message, verbatim) and a closing `SPIKE done fails=<n> run_utc=<date>`. Each line carries its usage fields flattened. The exit status is the FAIL count, so the Job shows Failed when any spike failed. A run id in the filler makes each run write its own cache entries.
+    - **Pins.** netshoot is `v0.17` (built 2026-11-23) `@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a`. The gateway is stage-1a's `AGENTGATEWAY_IMAGE`.
+    - **Both containers are PSS restricted** (uid 65532, read-only root, no capabilities, RuntimeDefault); the probe gets a 16Mi memory `/tmp`. The gateway sidecar has a `startupProbe` on `:15021/healthz/ready`, so the probe starts once it is ready. The bearer reaches curl in a header file, never on a command line.
+    - **The script is indented with two spaces** (this repo's shell style), so `kubectl create configmap` writes it as a literal block. A tab makes it a quoted string, which yamlfmt then reflows.
+    - **Checked offline:**
+      - the filled config's three checks print the expected `["ci"]`, `["api.anthropic.com:443",{}]` and `0`;
+      - both ConfigMaps' data are byte-equal to the filled config and to `spike-live.sh`;
+      - `kubeconform -strict` passes on all three objects, and pre-commit passes;
+      - a dry run in the pinned netshoot (uid 65532, read-only root, no capabilities) through the pinned gateway (the same restrictions) ran every step: against product fakeanthropic, L5's four steps passed and the fake's binding 400 came back verbatim; against a mock reporting cache usage, all twelve result lines passed.
+      - The upstream requests carried the route's key as `x-api-key`, never the bearer, and the `anthropic-beta` values arrived intact.
 - [ ] **Step 2: Run it.**
   - `kubectl apply -f docs/luma/spike-live-job.yaml`, then `Monitor` on `kubectl -n luma-system logs -f job/luma-spike-live -c probe` until it exits.
   - Then `kubectl delete -f docs/luma/spike-live-job.yaml` (the TTL is the backstop for the Job; the delete removes the two ConfigMaps).
