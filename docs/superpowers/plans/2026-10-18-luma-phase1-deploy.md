@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** **approved for execution 2026-10-21 (Chris: /goal); pre-flight rulings D1–D20 applied** (see "Pre-flight rulings (2026-10-21)"). Not yet executed.
+**Status:** **approved for execution 2026-10-21 (Chris: /goal); pre-flight rulings D1–D20 applied** (see "Pre-flight rulings (2026-10-21)"); **ruling D21 (one gateway key, an account spend limit) applied 2026-12-22**. Not yet executed.
 
 History: draft v2, 2026-10-18, revised after the adversarial reviews with Chris's decisions applied. Revised again for the final review round (2026-10-19; `docs/luma.md`):
 - the `middle` exclusions are dropped;
@@ -13,10 +13,10 @@ History: draft v2, 2026-10-18, revised after the adversarial reviews with Chris'
 **Goal:** Luma phase 1 ("Lean chat") runs in `luma-system` at `https://luma.chrismiller.xyz` for Chris only, which gives:
 - its own SSD Postgres with PITR and a synchronous standby;
 - Dex BFF login;
-- an agentgateway holding the only Anthropic workspace keys;
+- an agentgateway holding the only Anthropic gateway key (D21);
 - smokescreen `web` for WebFetch;
-- nightly regression tests on `luma-ci`;
-- a nightly reconcile against Anthropic's Usage & Cost API;
+- nightly regression tests on the `ci` route;
+- a nightly reconcile of that key against Anthropic's Usage and Cost Analytics API (product S45);
 - alerts and a cost dashboard.
 
 It then meets every phase-1 exit criterion.
@@ -80,9 +80,10 @@ It then meets every phase-1 exit criterion.
   - Durability: `synchronous_commit=on`, plus Patroni **`synchronous_mode: true` (non-strict)**.
   - Backups: WAL-G to B2 with a **dedicated key** (`namePrefix spilo/acid-luma/`), the nightly logical dump, and a restore drill into `acid-drill`.
 - **Anthropic** *(Chris)*:
-  - workspaces `luma-interactive` (**$150**) and `luma-ci` (**$20**), plus an org **Admin key** for the reconcile;
-  - workspace keys live only in the gateway's Secret, and the Admin key only in the reconcile CronJob's;
-  - Core's global cap is **$150** (`core.budget.monthlyUsd`).
+  - **one Developer API key, `luma-gateway`, for both routes** (`interactive` and `ci`): a personal key in the Default workspace, expiring **2027-12-22** (D21);
+  - an **account-wide monthly spend limit of $170**, because the Console sets no limit per key, plus an org **Admin key** for the reconcile;
+  - the gateway key lives only in the gateway's Secret, and the Admin key only in the reconcile CronJob's;
+  - Core's global cap is **$150** (`core.budget.monthlyUsd`), so Core refuses new turns $20 before Anthropic refuses everything.
 - **agentgateway:** **2 replicas + PDB**, ClusterIP only, and a separate bearer per route (`GATEWAY_TOKEN_INTERACTIVE`, `GATEWAY_TOKEN_CI`).
 - **Monitoring:** ServiceMonitors and PodMonitors carry `release: prometheus`.
   - PrometheusRules live in namespace `prometheus`, labelled `release: prometheus` (0b's convention), plus the legacy `prometheus: kube-prometheus` and `role: alert-rules`.
@@ -98,7 +99,7 @@ It then meets every phase-1 exit criterion.
 - **Ingress:** `luma.chrismiller.xyz`, one Ingress with a host and **no oauth2-proxy middleware** (D39). It has no `spec.tls` and no DNS/cert annotations. Its only annotation turns Traefik access logs off for the router.
 - **Logs (ruling 2026-10-19):** `luma-system` logs **ship to Azure**, which means Core, the conductor, agentgateway, smokescreen and `acid-luma` must log metadata only. fluent-bit excludes only `luma-sandbox*` and `luma-browser*`, and it drops Traefik access-log lines for `luma-*` routers. Both are phase 0b, verified here.
 - **Repo:** the luma repo is public; nothing from this repo's secrets reaches it.
-- **Expected cost:** about **$8–20/month** for Chris's chat, plus about **$3–5/month** of evals on `luma-ci`.
+- **Expected cost:** about **$8–20/month** for Chris's chat, plus about **$3–5/month** of evals (the `ci` route; the same key, D21).
 
 ## Review Focus
 
@@ -144,7 +145,7 @@ These are the five failure modes most likely to bite, which no step below would 
 | H3 | `archive_timeout: 300s` | 5-minute RPO on a quiet DB. |
 | H4 | `BACKUP_SCHEDULE: "15 5 * * *"`, `BACKUP_NUM_TO_RETAIN: "30"`, **full base backups only** (no `WALG_DELTA_MAX_STEPS`), and `WALG_PREVENT_WAL_OVERWRITE=true`. A daily canary fails when the newest base backup is over 36 h old. | The lifecycle hides `spilo/` objects at 30 days. A delta chain, or a backup cron that silently stopped, would leave nothing restorable. |
 | H5 | The `exfil-deny` list is the chart default. Our domains, Discord and the WAN `/32` are site values in `luma-release.yaml`. The ACL and config are chart-rendered, so a change rolls smokescreen. | A generic list belongs to the product; house names belong here. |
-| H6 | The live halves of the §17 spikes run **before** the stack: a hand-applied Job (Task 3) with the pinned agentgateway as a native sidecar (`ci` route only) and a curl probe, on `luma-ci`. | They cost cents, and they feed the product plan before its chart is final. |
+| H6 | The live halves of the §17 spikes run **before** the stack: a hand-applied Job (Task 3) with the pinned agentgateway as a native sidecar (`ci` route only) and a curl probe, on the gateway key (D21). | They cost cents, and they feed the product plan before its chart is final. |
 | H7 | The registry holds Chris only, with **two connector/email pairs**: his Google address under connector `google`, and his Microsoft address under connector `microsoft`. The Dex client has **`allowedConnectors: [google, microsoft]`** *(Chris, 2026-10-19)*. **The connector stays pinned:** an address is accepted only when it arrives through the connector it is registered under (product `Registry.Lookup(connectorID, email)`). The registry is a SealedSecret, because the repo is public. | §8.2 pilot. The key is `json:"allowedConnectors"` in Dex v2.46 `storage.Client`, verified. Both connector ids exist in today's Dex config (`google`, `microsoft`). |
 | H8 | `x-luma-*` headers reach Anthropic carrying an **opaque person ref** and product enums (agent, tier, source), never a name. Unknown values are labelled `other` at the gateway. | *(Chris)* |
 | H9 | Patroni `synchronous_mode: true`, `synchronous_mode_strict: false`, `max_slot_wal_keep_size: 4GB`. | With `synchronous_commit=on`, an acknowledged write is on two nodes. Non-strict keeps the primary writable when the standby is down, and the slot cap stops a dead standby filling `pg_wal`. |
@@ -176,6 +177,7 @@ From the pre-flight scan (`.superpowers/sdd/2026-10-18-luma-phase1-deploy/prefli
 - **D17** (F18, F19): approved status; drift threshold answered; Chris-only pauses; S2 list; 0b R2 LIVE LOCK. Touches Status, Global Constraints, 3, Open questions.
 - **D18** (F20–F22, F27): Spilo members by `application=spilo,galaxy=acid-luma`; the canary image from the OperatorConfiguration; job names `luma-core-internal` and `luma-system/postgres-acid-luma`; `nix-shell -p openssl jq`. Touches 4 (Steps 2, 4, 6, 7), 7 (Steps 1, 9), 8 Step 1, 9 (Steps 1, 3), 12 Step 1, self-review.
 - **D19** (F23, F24): product Task 15 sends HSTS when `LUMA_PUBLIC_URL` is https; L5 keeps the binding-error fixture a substring of the live text. Touches 3 Step 3.
+- **D21** (2026-12-22, Chris, at the key paste): **one gateway key and an account spend limit.** Chris made one personal Developer key, `luma-gateway` (Default workspace, expires 2027-12-22), and it fills both `ANTHROPIC_KEY_INTERACTIVE` and `ANTHROPIC_KEY_CI`. The Console sets no spend limit per key, so the account's monthly limit is **$170** instead of the $150/$20 workspace limits; Core's $150 cap stays. CI spend is no longer separate at Anthropic, and an exhausted account stops chat and evals together. The reconcile compares that key's cost with the whole ledger (product S45, `usageReconcile.keys: {luma-all: luma-gateway}`) and reads the day before yesterday. Touches Goal, Fixed values, 1, 2, 3, 7 Steps 2 and 9, 9 (dashboard), 10 Step 6, 11 (rotation), rollback, Spec coverage, Open questions.
 - **D20** (F25, F28): Task 7's headroom is ≥ 3.3 GiB; the drill explains count deficits by deletes after T. Touches 7 Step 1, 12 Step 3.
 
 Product-plan seam items (D7, D8, D10, D18, D19) are written into `~/Repos/luma/docs/plans/phase-1-lean-chat.md`.
@@ -229,15 +231,14 @@ There is no `luma-vault` Secret in phase 1. The connections vault key arrives wi
 
 **Interfaces:**
 - Produces, **in Chris's password manager only** (no file on rowlett, nothing in chat):
-  - API key `luma-gateway-interactive` (workspace `luma-interactive`);
-  - API key `luma-gateway-ci` (workspace `luma-ci`);
+  - API key `luma-gateway` (D21: one personal key for both routes, Default workspace, expires 2027-12-22);
   - org Admin key `luma-usage-reconcile`;
   - B2 application key `galaxy-acid-luma`.
 
   Tasks 2 and 4 name each one by these labels.
 
-- [ ] **Step 1 (Chris): create the workspaces.** In console.anthropic.com → Workspaces, create `luma-interactive` with a **monthly spend limit of $150** and `luma-ci` with **$20**.
-- [ ] **Step 2 (Chris): create one API key per workspace**, named `luma-gateway-interactive` and `luma-gateway-ci`, and save each in the password manager.
+- [x] **Step 1 (Chris): set the account's monthly spend limit to $170** (D21; the Console sets none per key). *Done 2026-12-22.*
+- [ ] **Step 2 (Chris): create one API key, `luma-gateway`,** scoped to one workspace (not the organization; an organization-scoped key would need `anthropic-workspace-id` on every request), and save it in the password manager. *Created 2026-12-22 in the Default workspace, expiring 2027-12-22; Chris renames it `luma-gateway`, the name the reconcile looks up (Task 7 Step 2).*
 - [ ] **Step 3 (Chris): create the org Admin key** `luma-usage-reconcile` (Console → Settings → Admin keys; this needs the org admin role), and save it in the password manager. It is mounted by one CronJob only (H13).
 - [ ] **Step 4 (Chris): create the B2 key** `galaxy-acid-luma`:
   - bucket `galaxy-cluster-backups`, name prefix `spilo/acid-luma/`;
@@ -245,7 +246,7 @@ There is no `luma-vault` Secret in phase 1. The connections vault key arrives wi
   - either in the B2 web UI, or `nix develop --command backblaze-b2 key create --bucket galaxy-cluster-backups --name-prefix spilo/acid-luma/ galaxy-acid-luma listBuckets,listFiles,readFiles,writeFiles` in Chris's own terminal.
 
   Its output shows the secret once; it goes into the password manager.
-- [ ] **Step 5 (Chris): verify.** The Console shows the limits as $150 and $20, and both key names under the right workspaces. B2 lists `galaxy-acid-luma` with the prefix. Nothing was pasted into chat.
+- [ ] **Step 5 (Chris): verify.** The Console shows the $170 account limit, and `luma-gateway` with a workspace scope. B2 lists `galaxy-acid-luma` with the prefix. Nothing was pasted into chat.
 
 ### Task 2: Namespace, the Anthropic and internal Secrets, and Argo app `luma`
 
@@ -260,7 +261,7 @@ There is no `luma-vault` Secret in phase 1. The connections vault key arrives wi
 
   | Secret | Keys | Values from |
   |---|---|---|
-  | `luma-anthropic` | `ANTHROPIC_KEY_INTERACTIVE`, `ANTHROPIC_KEY_CI` | Chris pastes `luma-gateway-interactive` and `luma-gateway-ci` |
+  | `luma-anthropic` | `ANTHROPIC_KEY_INTERACTIVE`, `ANTHROPIC_KEY_CI` | Chris pastes `luma-gateway` into both (D21) |
   | `luma-anthropic-admin` | `ANTHROPIC_ADMIN_KEY` | Chris pastes `luma-usage-reconcile` |
   | `luma-internal` | `GATEWAY_TOKEN_INTERACTIVE`, `GATEWAY_TOKEN_CI` | generated: 64 hex chars each, distinct |
 
@@ -400,7 +401,7 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
 - [ ] **Step 2: Run it.**
   - `kubectl apply -f docs/luma/spike-live-job.yaml`, then `Monitor` on `kubectl -n luma-system logs -f job/luma-spike-live -c probe` until it exits.
   - Then `kubectl delete -f docs/luma/spike-live-job.yaml` (the TTL is the backstop for the Job; the delete removes the two ConfigMaps).
-  - Expected: five `SPIKE` groups, at a cost under $0.10 on `luma-ci`. Note the run's UTC date (`date -u +%F`): Task 7 Step 9 reconciles that day (D10).
+  - Expected: five `SPIKE` groups, at a cost under $0.10 on the gateway key. Note the run's UTC date (`date -u +%F`): Task 7 Step 9 reconciles that day (D10).
 - [ ] **Step 3: Record and branch.** Write the results, and the run's UTC date, into luma `docs/spikes/phase-1.md` §L, and apply each branch in the luma repo **before its Task 26b** (its Step 0 is the gate).
 
   | Result | Branch |
@@ -722,7 +723,7 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
       publicUrl: https://luma.chrismiller.xyz
       oidc: {issuer: https://dex.chrismiller.xyz, clientId: luma-core}
       timezone: America/Los_Angeles
-      budget: {monthlyUsd: 150, warnRatio: 0.8}           # Chris: global cap = the interactive workspace limit
+      budget: {monthlyUsd: 150, warnRatio: 0.8}           # Chris: $20 under the $170 account limit (D21)
       webfetchDenyDomains: [chrismiller.xyz, realliance.net, werethemille.rs, buttert.art]
       secretName: luma-core
       registrySecretName: luma-registry
@@ -761,7 +762,7 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
       schedule: "30 7 * * *"
       timeZone: Etc/UTC
       adminKeySecretName: luma-anthropic-admin
-      workspaces: [luma-interactive, luma-ci]
+      keys: {luma-all: luma-gateway}   # D21, product S45: one key serves both routes
     priorityClass: {create: true, name: luma-batch, value: -5}
     serviceMonitor: {enabled: true, labels: {release: prometheus}}
     ```
@@ -802,7 +803,7 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
     | kubectl apply -f -
   ```
   The `args` are **replaced, not appended**. `Monitor` to completion. Expected: exit 0, and every guard target reported as denied (ids only).
-- [ ] **Step 9: First usage reconcile (D10).** The CronJob's container is `command: ["/luma-core"]`, `args: ["usage-reconcile"]` (product C8), and the default day is yesterday UTC, so the spike day needs a one-off with `args` **replaced**:
+- [ ] **Step 9: First usage reconcile (D10).** The CronJob's container is `command: ["/luma-core"]`, `args: ["usage-reconcile"]` (product C8), and the default day is two days back, UTC (product S45), so the spike day needs a one-off with `args` **replaced**:
   1. The spike day (Task 3's UTC date, from §L):
      ```bash
      kubectl -n luma-system create job --from=cronjob/luma-usage-reconcile luma-usage-reconcile-spikeday --dry-run=client -o yaml \
@@ -812,9 +813,10 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
   2. The default day: `kubectl -n luma-system create job --from=cronjob/luma-usage-reconcile luma-usage-reconcile-first`, then `Monitor` to Complete.
   3. With `P=$(kubectl -n luma-system get pod -l application=spilo,galaxy=acid-luma,spilo-role=master -o name)`, run `kubectl -n luma-system exec "$P" -c postgres -- psql -U postgres -d luma -Atc "select day, workspace, api_usd, ledger_usd from usage_reconciliations order by day, workspace"`.
   - Expected:
-    - spike day: `luma-ci` `api_usd` ≈ Task 3's spike cost (< $0.10) and `ledger_usd` = 0, because the spike never posted to Core. The drift stays under $0.50, so `LumaLedgerDrift` stays quiet. `luma-interactive` ≈ 0;
-    - yesterday: both workspaces ≈ 0 on both columns.
-  - Chris compares the spike-day `luma-ci` figure with the Console's daily cost, which confirms the Admin API units.
+    - spike day: `luma-all` `api_usd` ≈ Task 3's spike cost (< $0.10) and `ledger_usd` = 0, because the spike never posted to Core. The drift stays under $0.50, so `LumaLedgerDrift` stays quiet;
+    - the default day: `luma-all` ≈ 0 on both columns.
+  - Chris compares the spike-day `luma-all` figure with the Console's daily cost for the key, which confirms the Admin API units.
+  - **If a run fails** with "data for <day> is complete only to …", the Analytics API has not landed that day yet (up to 24 h): re-run it later. If the default-day run fails with "no data for <day> has landed yet" on a day the key had no traffic, the API returns a null `data_refreshed_at` for an empty key filter (product S45's open point): record it, and fix it in the product (a null watermark for a key with no rows, on a day the organization has data, counts as zero), not here.
 
 ### Task 8: Ingress `luma.chrismiller.xyz` and the edge snapshot
 
@@ -904,7 +906,7 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
 **Dashboard** `luma`: a ConfigMap labelled `grafana_dashboard: '1'`, datasource `"Prometheus"`, uid `luma`. Panels:
 - **Dollars per person per day:** bars, `sum by (person) (increase(luma_cost_usd_total[1d]))`, interval 1d.
 - **Month to date vs the $150 cap:** stat plus gauge.
-- **Ledger vs Usage API drift by workspace:** `luma_usage_reconcile_drift_usd`, `…_ratio`.
+- **Ledger vs Usage API drift by target** (`luma-all`, D21): `luma_usage_reconcile_drift_usd`, `…_ratio`.
 - **Cache-read share by request class** (gateway), **a cross-check only** (D16, product S28); Core's SLO panel is the source (product P10). Title it "gateway cross-check".
   - **The gateway's `input` is the whole prompt** (input + cache read + cache write; §G: 1000 input / 800 cache read records `input` 1800). So the share is `input_cache_read / input` as below, never `input_cache_read / (input + input_cache_read)`, and `input` is never shown as "uncached input".
   - §G's `RouteType` is `detect`, which reads usage from the API's `message_delta` only. Keep the panel if L3 printed `input` and `input_cache_read`; drop it if L3 shows only `output`.
@@ -972,7 +974,7 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
   3. **If it is green, change one commit:** bump `targetRevision`, **and** re-copy `agents/`, `agents/models.yaml` and the evals from the new tag into `cluster/luma/`, re-applying the "Site branches" in `docs/luma.md`. That way the chart and the agents move together.
   4. **Watch.** Follow the rollout (safe-rollout). Then run the nightly suite at once (`create job --from=cronjob/luma-evals-nightly`), so the new agents are covered under the new Core.
   5. **Never** bump during a drain, a Talos hop or a shed (S5). If the gate fails, leave the PR open and record why.
-  6. **When `luma-ci` hits its $20 limit:** evals fail, and `LumaEvalFailing` fires; interactive chat is unaffected until the $150 cap. Raise the limit in the Console, or wait for the month to turn. Don't move evals to `luma-interactive`.
+  6. **When the account hits its $170 limit** (D21): Anthropic refuses every request, chat and evals alike. Core's $150 cap should stop chat first, so the last $20 went on evals, spikes or traffic Core doesn't ledger: check `luma_usage_reconcile_drift_usd`. Raise the limit in the Console, or wait for the month to turn.
 
 ### Task 11: Runbook, CLAUDE.md, and the maintenance and shed hooks
 
@@ -999,7 +1001,7 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
     - the two login connectors (Google and Microsoft) and the connector-pinned registry (H7);
     - **rotation:**
       - **Every reseal** follows the D2 rule: the placeholder grep gate, `rm` the sealed sibling, and a `./sign.sh` printed list of exactly that file.
-      - **Anthropic keys:** Chris edits the `.secret.yaml` in `$EDITOR`, then reseal. The gateway watches its key files, so no restart.
+      - **Anthropic keys:** Chris edits the `.secret.yaml` in `$EDITOR`, then reseal. The gateway watches its key files, so no restart. **`luma-gateway` expires 2027-12-22** (D21): in early December 2027, rename the old key `luma-gateway-old` first, then make the new one as `luma-gateway`, paste it into both slots and reseal. Delete the old key once the gateway serves on the new one. The reconcile refuses two active keys with one name, and it reads two days back, so the old key's last two days go unreconciled (a small `LumaLedgerDrift` is possible).
       - **Gateway tokens:** maintenance on → regenerate both in one shell → reseal → `rollout restart` the gateway and conductor → maintenance off.
       - **OIDC client secret:** Task 5 Step 2 again, with the resourceVersion wait and a Dex restart.
       - **Admin key:** reseal; the next CronJob run reads it.
@@ -1108,10 +1110,10 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
   2. **Then remove the apps.** Take `luma.yaml` and `luma-release.yaml` out of `cluster/applications/kustomization.yaml`, and push. There is no resources-finalizer, so this deletes only the Application objects.
   3. **`acid-luma` and the namespace remain** (`Prune=false,Delete=false`). Deleting them, then their Retain PVCs and PVs, needs Chris's word (S4).
   4. **Dex and the edge:** take Task 5's revert path, and remove the `luma` line from `edge-snapshot.sh`.
-  5. **Keys:** Chris deletes the two workspace keys, the Admin key and the B2 key in their consoles.
+  5. **Keys:** Chris deletes the `luma-gateway` key, the Admin key and the B2 key in their consoles.
 - **Rollback (chart only):** revert the commit that bumped `targetRevision`. It also carries the agents copy (Task 10 Step 4.3). A conductor restart fails any open turn visibly; conversations resume from the store (§6).
 - **During a drain, Talos hop or node power-off:** maintenance on, then `shed: true` (H11), with the hooks in the talos-upgrade and ceph-ssd-pool skills and CLAUDE.md S5.
-- **Cost runaway:** the workspace hard limits ($150/$20) stop it at Anthropic, and Core refuses new turns at its $150 cap. To freeze Luma immediately, use maintenance mode; to stop everything, `shed: true`.
+- **Cost runaway:** the account spend limit ($170, D21) stops it at Anthropic, and Core refuses new turns at its $150 cap. To freeze Luma immediately, use maintenance mode; to stop everything, `shed: true`.
 - **What is NOT changed:** Traefik's configuration, DNS, the router, other namespaces' workloads, the oauth2-proxy tiers, and the MCP gateway.
 
 ## Spec coverage and self-review
@@ -1124,10 +1126,10 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
 | §5.2.8 `acid-luma`: SSD, `synchronous_commit`, PITR, drill | 4, 9, 12, H9, H10 |
 | §8.1 static client `luma-core` | 5 |
 | §8.2 registry (pilot) | 5, H7 |
-| §12.4 gateway: 2 replicas + PDB, keys only there, workspaces, rules in `/api/v1/rules` | 1, 2, 7, 9 |
+| §12.4 gateway: 2 replicas + PDB, the key only there (D21), rules in `/api/v1/rules` | 1, 2, 7, 9 |
 | §13.2 smokescreen `web` deny list | 7 (values and checks), H5, Review Focus 1 |
 | §13.3 logs stay home | P3 (b), 8 (access logs off), 4 (`log_parameter_max_length*`) |
-| §13.4 evals in-cluster on `luma-ci`, gate | 3, 10 |
+| §13.4 evals in-cluster on the `ci` route, gate | 3, 10 |
 | §14 phase-1 exit criteria | 13 |
 | §17 phase-1 live spikes | 3 (L1–L5) |
 
@@ -1151,6 +1153,9 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
 - **`middle`:** assume its memtest is fine. Every placement exclusion is dropped (H10). memtest not run; Chris accepted the RAM risk 2026-10-19 (see docs/luma.md).
 
 **Answered 2026-10-21** (`docs/luma.md` "Execution approvals (2026-10-21)"):
-- **The drift alert threshold:** **10 % and $0.50** per workspace-day, as written in `LumaLedgerDrift` (Task 9).
+- **The drift alert threshold:** **10 % and $0.50** per target-day, as written in `LumaLedgerDrift` (Task 9).
+
+**Answered 2026-12-22** (at the key paste; D21):
+- **Keys and limits:** one personal key `luma-gateway` (Default workspace, expires 2027-12-22) for both routes; a $170 account spend limit; Core's cap stays $150.
 
 **Still open:** none.

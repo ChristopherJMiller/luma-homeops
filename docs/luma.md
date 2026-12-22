@@ -43,9 +43,9 @@ Update this table whenever a phase moves.
 
 | Phase | What | Plan | Status |
 |---|---|---|---|
-| 0a | Live auth fixes: Dex 2.46 with expiry and consent, DCR redirect allowlist, `mcp-jwt-auth` audience check, gramps-mcp self-auth, MCP metadata fixes | `docs/superpowers/plans/2026-10-18-luma-0a-auth-fixes.md` | plan drafted, in review |
-| 0b | Platform prep: Ceph gate, right-sizing pass, Prometheus rule-selector fix, fluent-bit exclusion of `luma-*` | `docs/superpowers/plans/2026-10-18-luma-0b-platform-prep.md` | plan drafted, in review |
-| 1 | Lean chat, Chris only: Core, conductor, agentgateway, smokescreen `web`, PWA v1, `luma` + `deep-think` agents | product: `~/Repos/luma/docs/plans/phase-1-lean-chat.md`; deploy: `docs/superpowers/plans/2026-10-18-luma-phase1-deploy.md` | plans drafted, in review |
+| 0a | Live auth fixes: Dex 2.46 with expiry and consent, DCR redirect allowlist, `mcp-jwt-auth` audience check, gramps-mcp self-auth, MCP metadata fixes | `docs/superpowers/plans/2026-10-18-luma-0a-auth-fixes.md` | plan refreshed 2026-12-22 (F1–F8). Task 0's guardrails and Task 1's `mcp-probe` landed 2026-10-18; the live tasks have not started (Dex is still v2.44.0, registration still 403) |
+| 0b | Platform prep: Ceph gate, right-sizing pass, Prometheus rule-selector fix, fluent-bit exclusion of `luma-*` | `docs/superpowers/plans/2026-10-18-luma-0b-platform-prep.md` | executed 2026-10-21/22: Tasks 1, 2 and 4–12 have commits. Task 3 (router syslog) has none in this repo, and Task 13 (exit verification) has not run |
+| 1 | Lean chat, Chris only: Core, conductor, agentgateway, smokescreen `web`, PWA v1, `luma` + `deep-think` agents | product: `~/Repos/luma/docs/plans/phase-1-lean-chat.md`; deploy: `docs/superpowers/plans/2026-10-18-luma-phase1-deploy.md` | product: Core done through Task 14b; Task 15 is next, and the conductor and PWA have not started. Deploy: Task 1 done under D21 (2026-12-22), and Chris is pasting Task 2's keys |
 | 2 | Gramps agent; household members, then first relatives. luma-auth, people registry, grampsweb and gramps-mcp delegation patches, mcp-edge v1, approvals with Web Push | not written | — |
 | 3 | HA Assist: ha-luma, `house` identity, CPU voice, HA admin tools on a no-web agent, connections vault, HA push approvals | not written | — |
 | 4 | Sandbox and artifacts: kube-network-policies via GitOps, agent-sandbox `fast` profile, Nix image, artifact host | not written | gated on the NVMe swaps |
@@ -73,7 +73,9 @@ Update this table whenever a phase moves.
   clause before the first relative is onboarded (the phase 2 gate).
 - **Anthropic Console.** Chris creates the workspaces and their keys. Phase 1
   needs `luma-interactive` ($150), `luma-ci` ($20) and an org Admin key for
-  the Usage API reconcile. `luma-house` ($10) arrives in phase 3, and
+  the Usage API reconcile. *(2026-12-22, deploy plan D21: one key,
+  `luma-gateway`, in the Default workspace serves both routes, under a $170
+  account spend limit, because the Console sets no limit per key.)* `luma-house` ($10) arrives in phase 3, and
   `luma-background` ($10) with the first Batch job. The total stays at $200
   or less. Keys get sealed and are never pasted into chat.
 
@@ -94,9 +96,9 @@ spec, they win.
   grandfathered and reconnects through the facade. The cluster holds no Dex
   refresh tokens today.
 
-**Renovate PR #2662.** It bundles Dex 2.46 and oauth2-proxy 7.15.5. **Do not
-merge it until 0a is done.** 0a splits those dependencies out of the
-grouped PR.
+**Renovate PRs #2692 (Dex v2.46.1) and #2693 (oauth2-proxy v7.15.6).** **Do
+not merge either until 0a is done**: 0a Task 4 does Dex by hand. The grouped
+PR #2662 that bundled them was auto-closed on 2026-12-06 (0a refresh F4).
 
 **Phase 0b.**
 - **No HDD OSD request cut.** Reclaim from Argo repo-server and immich-ml
@@ -112,7 +114,8 @@ grouped PR.
 - The nightly **Usage API reconcile runs in-cluster with an org Admin API
   key**, held in its own SealedSecret.
 - **Workspaces:** only `luma-interactive` ($150) and `luma-ci` ($20) are
-  created now.
+  created now. *(Superseded 2026-12-22 by deploy plan D21: one key, a $170
+  account limit.)*
 - **Keys:** Chris pastes the Anthropic keys himself into the `*.secret.yaml`
   files the deploy plan names, then runs `./sign.sh`. Keys never go through
   chat.
