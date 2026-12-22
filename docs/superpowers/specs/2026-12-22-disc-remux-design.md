@@ -1,7 +1,7 @@
 # disc-remux: DVD downloads into Radarr
 
-**Status:** built 2026-12-22. Step 1 (image, script, SABnzbd category) ships
-first. Step 2 pins the image CI publishes and enables the CronJob.
+**Status:** built 2026-12-22. The CronJob is enabled once CI publishes the
+image and its pin lands. Discs finish on the SSD scratch; it runs every 5 minutes.
 **Runbook:** `docs/media.md`, "Disc remux".
 
 ## Why
@@ -25,7 +25,7 @@ yt-dlp wasn't needed: the originals were on usenet all along.
 ```
 grab (by hand) ──▶ SABnzbd category `disc` ──▶ /incomplete/disc-done/<job>/   (SSD scratch)
                                                         │
-             disc-remux CronJob, every 15 min, drains ◀─┘   (and /media/complete/disc/)
+             disc-remux CronJob, every 5 min, drains ◀──┘   (and /media/complete/disc/)
                1. find the disc: each VIDEO_TS folder's parent, each .iso
                2. pick the feature: the longest title (lsdvd -Oy)
                3. ffmpeg -f dvdvideo -title N … -c copy
@@ -50,7 +50,7 @@ and take it out of GitOps. Meloetta makes sense once there's real CPU work
 (re-encoding, Blu-ray via MakeMKV), as a queue it pulls from.
 
 **A CronJob, not KEDA.** KEDA isn't installed, and a ScaledJob would also
-poll (every 30 s by default), so it would mainly cut latency from 15 minutes
+poll (every 30 s by default), so it would mainly cut latency from 5 minutes
 to seconds for a pipeline used a few times a year. That doesn't justify an
 operator. The script is already ScaledJob-shaped: it drains, exits,
 is idempotent, and relies on `concurrencyPolicy: Forbid` for exclusion, so
@@ -91,7 +91,16 @@ release ever shows up, Radarr upgrades it.
 service that's down (Radarr, SABnzbd) or a full disk is not the job's fault: no
 marker, retry next run.
 
-**SMR.** At most 2 copies per run (`DISC_MAX_PER_RUN`), one at a time.
+**SMR, and the order of work.** One copy per run (`DISC_MAX_PER_RUN`), every
+5 minutes, and none while SABnzbd is post-processing (moving a download onto
+the same HDDs). Imports are renames and go regardless. Discs on the SSD
+scratch drain before hand-copied ones on mm-media, then oldest first: the
+scratch is shared with downloads in progress. Every 5 minutes rather than 15
+(2026-12-22) so a finished disc leaves the SSD within minutes. Event-driven
+was considered and declined: SABnzbd creating Jobs would hand Job-create RBAC
+to the pod that unpacks untrusted downloads; a webhook-woken drain Deployment
+or an inotify watcher trades the stateless CronJob, and its KubeJobFailed
+alert, for a few minutes of latency.
 SABnzbd downloads into its SSD scratch volume (`mm-sabnzbd-incomplete`), and
 the `disc` category finishes there too (`dir = /incomplete/disc-done`), so
 completing a job is a rename on the SSD. The job mounts that volume at

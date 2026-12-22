@@ -372,7 +372,7 @@ def drain(root, *args, **kw):
 def test_drain_imports_a_disc_and_cleans_up(tmp_path):
     root = tmp_path / "disc"
     job = disc_job(root)
-    sim, sab_sim = RadarrSim([MOZART]), SabSim([{"storage": str(job), "nzo_id": "SABnzbd_nzo_abc"}])
+    sim, sab_sim = RadarrSim([MOZART]), SabSim([{"storage": str(job), "nzo_id": "SABnzbd_nzo_abc", "status": "Completed"}])
     sab = m.Sab("http://sab", "s", opener=FakeHttp(sab_sim.routes()))
     rc = drain(root, radarr_for(sim), sab, "disc", max_remux=2, run=FakeRun(), free=roomy)
     assert rc == 0
@@ -393,18 +393,44 @@ def test_sabnzbd_history_storage_can_be_the_disc_file_itself(tmp_path):
     assert m.nzo_for(job, {str(job) + " (2)/x.iso": "SABnzbd_nzo_other"}) is None
 
 
-def test_drain_takes_both_queue_folders_oldest_first(tmp_path):
+def test_drain_empties_the_ssd_first_then_oldest_first(tmp_path):
     ssd, media = tmp_path / "ssd" / "disc-done", tmp_path / "media" / "disc"
-    movies = [dict(MOZART, id=i, tmdbId=1000 + i) for i in range(2)]
-    old, new = disc_job(media, "Old {tmdb-1000}"), disc_job(ssd, "New {tmdb-1001}")
-    os.utime(old, (1, 1))
+    movies = [dict(MOZART, id=i, tmdbId=1000 + i) for i in range(3)]
+    on_hdd = disc_job(media, "On HDD {tmdb-1000}")
+    ssd_new, ssd_old = disc_job(ssd, "SSD new {tmdb-1001}"), disc_job(ssd, "SSD old {tmdb-1002}")
+    os.utime(on_hdd, (1, 1))  # the oldest of all, but it is not holding the scratch volume
+    os.utime(ssd_old, (2, 2))
     sim = RadarrSim(movies)
-    assert m.drain([ssd, media], radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy,
-                   staging=tmp_path / "media" / "staging") == 0
-    assert not old.exists() and new.exists()  # one copy per run here, the oldest first
-    assert m.drain([ssd, media], radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy,
-                   staging=tmp_path / "media" / "staging") == 0
-    assert not new.exists() and [i["movieId"] for i in sim.imports] == [0, 1]
+    for _ in range(3):  # one copy per run
+        assert m.drain([ssd, media], radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy,
+                       staging=tmp_path / "media" / "staging") == 0
+    assert [i["movieId"] for i in sim.imports] == [2, 1, 0]
+    assert not any(j.exists() for j in (on_hdd, ssd_new, ssd_old))
+
+
+def test_no_copy_starts_while_sabnzbd_moves_a_download_onto_the_hdds(tmp_path):
+    root = tmp_path / "disc"
+    waiting = disc_job(root, "Waiting {tmdb-46843}")
+    sab_sim = SabSim([{"name": "Some.Show.S01E01", "status": "Moving", "storage": "", "nzo_id": "x"}])
+    sab = m.Sab("http://sab", "s", opener=FakeHttp(sab_sim.routes()))
+    sim, run = RadarrSim([MOZART]), FakeRun()
+    assert drain(root, radarr_for(sim), sab, "disc", 1, run=run, free=roomy) == 0  # not a failure
+    assert waiting.exists() and not run.calls and not sim.imports
+    sab_sim.history[0]["status"] = "Completed"
+    assert drain(root, radarr_for(sim), sab, "disc", 1, run=run, free=roomy) == 0
+    assert not waiting.exists() and sim.movies[134]["hasFile"]
+
+
+def test_an_import_of_an_earlier_copy_goes_even_while_sabnzbd_is_busy(tmp_path):
+    root = tmp_path / "disc"
+    job = disc_job(root)
+    staged = tmp_path / "staging" / job.name / f"{job.name}.mkv"
+    staged.parent.mkdir(parents=True)
+    staged.write_bytes(b"mkv")  # copied by an earlier run
+    sab = m.Sab("http://sab", "s", opener=FakeHttp(SabSim([{"name": "busy", "status": "Extracting"}]).routes()))
+    sim, run = RadarrSim([MOZART]), FakeRun()
+    assert drain(root, radarr_for(sim), sab, "disc", 1, run=run, free=roomy) == 0
+    assert sim.movies[134]["hasFile"] and not job.exists() and not run.calls  # a rename, no copy
 
 
 def test_a_failed_import_keeps_the_copy_and_the_retry_reuses_it(tmp_path):
@@ -463,6 +489,28 @@ def test_drain_retries_when_radarr_is_down(tmp_path):
     assert not (job / m.FAILED_MARKER).exists()  # not the job's fault
 
 
+def test_a_plain_video_whose_import_failed_is_imported_on_the_retry(tmp_path):
+    root = tmp_path / "disc"
+    job = root / "Baby.Mozart.1998.DVDRip.x264 {tmdb-46843}"
+    job.mkdir(parents=True)
+    (job / "baby.mozart.mp4").write_bytes(b"mp4")
+    sim = RadarrSim([MOZART])
+    broken = sim.routes()
+    broken[("GET", "/api/v3/manualimport")] = lambda p, b: []
+    assert drain(root, m.Radarr("http://radarr", "k", opener=FakeHttp(broken)), None, "disc", 1,
+                 run=FakeRun(), free=roomy) == 1
+    staged = tmp_path / "staging" / job.name / "baby.mozart.mp4"
+    assert staged.exists() and not (job / "baby.mozart.mp4").exists()  # moved off the SSD already
+    (job / m.FAILED_MARKER).unlink()
+    fixed = sim.routes()
+    fixed[("GET", "/api/v3/manualimport")] = lambda p, b: [
+        {"path": str(f), "quality": {"quality": {"id": 0, "name": "Unknown"}, "revision": {"version": 1}},
+         "languages": [], "releaseGroup": ""} for f in Path(p["folder"]).glob("*.mp4")]
+    assert drain(root, m.Radarr("http://radarr", "k", opener=FakeHttp(fixed)), None, "disc", 1,
+                 run=FakeRun(), free=roomy) == 0
+    assert sim.movies[134]["hasFile"] and not job.exists() and not staged.parent.exists()
+
+
 def test_drain_imports_a_plain_video_that_landed_in_the_category(tmp_path):
     root = tmp_path / "disc"
     job = root / "Baby.Mozart.1998.DVDRip.x264 {tmdb-46843}"
@@ -491,7 +539,7 @@ def enabled():
 def test_cronjob_shape():
     cj = cronjob()
     spec = cj["spec"]
-    assert spec["schedule"] == "*/15 * * * *" and spec["concurrencyPolicy"] == "Forbid"
+    assert spec["schedule"] == "*/5 * * * *" and spec["concurrencyPolicy"] == "Forbid"
     job = spec["jobTemplate"]["spec"]
     assert job["backoffLimit"] == 0
     pod = job["template"]["spec"]

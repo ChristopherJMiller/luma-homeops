@@ -1,5 +1,5 @@
 ---
-# Drains SABnzbd's `disc` category every 15 minutes: each finished DVD download
+# Drains SABnzbd's `disc` category every 5 minutes: each finished DVD download
 # (a VIDEO_TS folder or an .iso) becomes an MKV of its feature, copied without
 # re-encoding and decrypted where the disc is CSS-encrypted, and is imported
 # into its Radarr movie. Script: disc-remux/disc_remux.py (tests:
@@ -30,15 +30,17 @@ metadata:
   labels:
     app.kubernetes.io/name: disc-remux
 spec:
-  schedule: "*/15 * * * *"
+  # Every 5 minutes, so a finished disc leaves the SSD scratch it shares with
+  # downloads within minutes. An idle run is a pod start and a listing.
+  schedule: "*/5 * * * *"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
   startingDeadlineSeconds: 600
   jobTemplate:
     spec:
-      backoffLimit: 0 # the next run, 15 minutes on, is the retry
-      # Two DVD9 copies on SMR take well under an hour; a run past 3 h is stuck.
+      backoffLimit: 0 # the next run, 5 minutes on, is the retry
+      # A DVD9 copy on SMR takes well under an hour; a run past 3 h is stuck.
       activeDeadlineSeconds: 10800
       # KubeJobFailed fires while a failed Job exists. A job that cannot be
       # finished is marked and skipped afterwards, so it fails one run, and
@@ -95,8 +97,10 @@ spec:
                 - name: SAB_CATEGORY
                   value: disc
                 # Copies per run: each is a full write of the feature to SMR.
+                # One, so a single copy stream hits the HDDs at a time (Forbid
+                # holds the next run until this one ends).
                 - name: DISC_MAX_PER_RUN
-                  value: "2"
+                  value: "1"
               resources:
                 requests:
                   cpu: 100m

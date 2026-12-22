@@ -175,7 +175,7 @@ has been transient (2026-12-14); the next night retries the video.
 For films that only exist on usenet as DVD discs (VIDEO_TS folders or .iso),
 such as the Baby Einstein DVDs. Radarr can't find or import these, so they're
 grabbed by hand into SABnzbd's **`disc`** category. The `disc-remux` CronJob
-(`cluster/media/disc-remux.yaml`, every 15 min) then drains
+(`cluster/media/disc-remux.yaml`, every 5 min) then drains
 `/incomplete/disc-done/`, where SABnzbd finishes the category on its SSD
 scratch volume, and `/media/complete/disc/`, for a disc copied in by hand:
 
@@ -243,11 +243,14 @@ kubectl -n media create job --from=cronjob/disc-remux disc-plan --dry-run=client
   | yq '.spec.template.spec.containers[0].command += ["--dry-run"]' | kubectl apply -f -
 ```
 
-**Limits.** Each run makes at most 2 copies (`DISC_MAX_PER_RUN`), one at a
-time. That bounds the SMR writes, and the next run continues the queue.
-Finished discs wait on the 64 GiB SSD scratch volume, which they share with
-downloads in progress. SABnzbd's `download_free = 8G` pauses the queue before
-the volume fills.
+**Order and limits.** Discs on the SSD scratch go first, then the oldest.
+That volume is shared with downloads in progress, so a backlog there ends with
+SABnzbd's `download_free = 8G` pausing every download. Each run makes one copy
+(`DISC_MAX_PER_RUN`), so a single copy stream hits the SMR disks at a time. No
+copy starts while SABnzbd is post-processing anything, since that's a move
+onto the same disks; imports, which are renames, still go. One copy per
+5 minutes drains about 12 discs an hour, more than SABnzbd can download at the
+8 MB/s cap. If the cap goes up a lot, raise `DISC_MAX_PER_RUN` with it.
 Blu-ray discs aren't handled (no VIDEO_TS or .iso, so the job stops for a
 person).
 

@@ -94,16 +94,22 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Tag and push
+      - name: Push to GHCR
         if: github.event_name != 'pull_request'
         run: |
           set -eux
           short="sha-$(git rev-parse --short HEAD)"
-          # GHCR sometimes answers "unknown blob" partway through a push of
-          # this many layers (the first push, 2026-12-22); the layers it has
-          # are kept, so trying again finishes the push.
-          push() { for i in 1 2 3; do docker push "$1" && return 0; sleep $((i * 15)); done; return 1; }
-          docker tag "${IMAGE}:latest" "${IMAGE}:${short}"
-          push "${IMAGE}:${short}"
-          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then push "${IMAGE}:latest"; fi
-          docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${short}"
+          # skopeo uploads straight from the archive, without the Docker daemon.
+          # `docker push` of this image failed on GHCR with "unknown blob" on
+          # every try (2026-12-22). The same docker push to a local registry
+          # worked, and so did skopeo. The trust policy only governs signature
+          # checks on pulls, and the runner has none, hence --insecure-policy.
+          ./result > image.tar
+          sk() { nix shell --inputs-from . nixpkgs#skopeo -c skopeo --insecure-policy "$@"; }
+          auth="$HOME/.docker/config.json"  # written by docker/login-action above
+          sk copy --retry-times 3 --authfile "$auth" --digestfile digest \
+            docker-archive:image.tar "docker://${IMAGE}:${short}"
+          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            sk copy --retry-times 3 --authfile "$auth" "docker://${IMAGE}:${short}" "docker://${IMAGE}:latest"
+          fi
+          echo "pin: ${IMAGE}:${short}@$(cat digest)"

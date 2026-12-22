@@ -329,6 +329,16 @@ class Sab(Api):
         slots = (self.call(mode="history", category=category, limit=500) or {}).get("history", {}).get("slots", [])
         return {os.path.normpath(s["storage"]): s["nzo_id"] for s in slots if s.get("storage")}
 
+    def post_processing(self) -> list[str]:
+        """Jobs SABnzbd is verifying, unpacking or moving now, in any category.
+
+        A normal download's last step is a move from the SSD scratch onto
+        mm-media, so a disc copy started meanwhile would write to the same SMR
+        disks at the same time.
+        """
+        slots = (self.call(mode="history", limit=50) or {}).get("history", {}).get("slots", [])
+        return [s.get("name", "?") for s in slots if s.get("status") not in ("Completed", "Failed", "Deleted")]
+
     def delete_history(self, nzo_id: str) -> None:
         self.call(mode="history", name="delete", value=nzo_id)
 
@@ -459,6 +469,18 @@ def staged_output(job: Path, staging: Path) -> Path:
     return staging / job.name / f"{job.name}.mkv"
 
 
+def staged_video(job: Path, staging: Path) -> Path | None:
+    """The video an earlier run left in the job's staging folder, if exactly one."""
+    folder = staging / job.name
+    videos = find_videos(folder) if folder.is_dir() else []
+    return videos[0] if len(videos) == 1 else None
+
+
+def writes_to_hdd(job: Path, staging: Path) -> bool:
+    """Whether processing the job copies anything onto mm-media (vs. only importing)."""
+    return staged_video(job, staging) is None and bool(find_sources(job) or find_videos(job))
+
+
 def process(job: Path, root: Path, staging: Path, radarr: Radarr, sab: Sab | None,
             history: dict[str, str], dry_run: bool = False, run=subprocess.run,
             free=shutil.disk_usage) -> str:
@@ -468,8 +490,8 @@ def process(job: Path, root: Path, staging: Path, radarr: Radarr, sab: Sab | Non
     log(f"  movie {movie_id} ({how})")
     output = staged_output(job, staging)
     videos = find_videos(job)
-    if output.exists():
-        video = output  # copied on an earlier run that stopped before the import
+    if (earlier := staged_video(job, staging)) is not None:
+        video = earlier  # copied on an earlier run that stopped before the import
         log("  resuming the import of an earlier copy")
     elif (sources := find_sources(job)):
         override = title_override(job)
@@ -507,8 +529,12 @@ def process(job: Path, root: Path, staging: Path, radarr: Radarr, sab: Sab | Non
 def drain(roots: list[Path], radarr: Radarr, sab: Sab | None, category: str, max_remux: int,
           dry_run: bool = False, run=subprocess.run, free=shutil.disk_usage,
           staging: Path = STAGING) -> int:
-    found = [(job, root) for root in roots for job in job_dirs(root)]
-    found.sort(key=lambda jr: (jr[0].stat().st_mtime, jr[0].name))
+    # The first folder first, then oldest first: finished discs on the SSD
+    # scratch (roots[0]) share it with downloads in progress, and a backlog
+    # there ends with SABnzbd pausing every download (download_free).
+    found = [(job, rank, root) for rank, root in enumerate(roots) for job in job_dirs(root)]
+    found.sort(key=lambda jrr: (jrr[1], jrr[0].stat().st_mtime, jrr[0].name))
+    found = [(job, root) for job, _, root in found]
     waiting = [(j, r) for j, r in found if not (j / FAILED_MARKER).exists()]
     for job, _ in found:
         if (job / FAILED_MARKER).exists():
@@ -522,13 +548,25 @@ def drain(roots: list[Path], radarr: Radarr, sab: Sab | None, category: str, max
             history = sab.history_ids(category)
         except (Transient, NeedsAttention) as err:
             log(f"SABnzbd history unavailable, continuing without it: {err}")
-    failed = retry = remuxed = 0
+    failed = retry = remuxed = deferred = 0
+    hdd_busy: list[str] = []
     for job, root in waiting:
-        if remuxed >= max_remux:
-            log(f"stopping after {max_remux} copies; the next run continues")
-            break
+        will_copy = writes_to_hdd(job, staging)
+        if will_copy and not dry_run:
+            if remuxed >= max_remux:
+                deferred += 1
+                continue
+            if sab and not hdd_busy:
+                try:
+                    hdd_busy = sab.post_processing()
+                except (Transient, NeedsAttention) as err:
+                    log(f"SABnzbd unavailable, copying anyway: {err}")
+                if hdd_busy:
+                    log(f"SABnzbd is post-processing {', '.join(hdd_busy)[:200]}: copies wait for the next run")
+            if hdd_busy:
+                deferred += 1
+                continue
         log(f"job: {job}")
-        will_copy = not staged_output(job, staging).exists() and bool(find_sources(job))
         try:
             outcome = process(job, root, staging, radarr, sab, history, dry_run, run, free)
             log(f"  {outcome}")
@@ -541,6 +579,8 @@ def drain(roots: list[Path], radarr: Radarr, sab: Sab | None, category: str, max
         except Transient as err:
             retry += 1
             log(f"  will retry next run: {err}")
+    if deferred:
+        log(f"{deferred} waiting for the next run (at most {max_remux} copies a run, none while SABnzbd post-processes)")
     log(f"done: {failed} failed, {retry} to retry")
     return 1 if failed or retry else 0
 
@@ -554,7 +594,7 @@ def main(argv: list[str] | None = None, environ=os.environ) -> int:
     run_p.add_argument("--staging", type=Path, default=STAGING,
                        help="where MKVs are written, on Radarr's volume")
     run_p.add_argument("--dry-run", action="store_true", help="report the plan; copy, import and delete nothing")
-    run_p.add_argument("--max", type=int, default=int(environ.get("DISC_MAX_PER_RUN", "2")),
+    run_p.add_argument("--max", type=int, default=int(environ.get("DISC_MAX_PER_RUN", "1")),
                        help="copies per run, which bounds each run's writes to the SMR disks")
     probe_p = sub.add_parser("probe", help="list a disc's titles and the one the job would choose")
     probe_p.add_argument("source", type=Path)
@@ -584,7 +624,7 @@ def main(argv: list[str] | None = None, environ=os.environ) -> int:
     sab = Sab(environ["SAB_URL"], environ["SAB_API_KEY"]) if environ.get("SAB_API_KEY") else None
     roots = getattr(args, "roots", None) or list(ROOTS)
     return drain(roots, radarr, sab, environ.get("SAB_CATEGORY", "disc"),
-                 getattr(args, "max", 2), getattr(args, "dry_run", False),
+                 getattr(args, "max", 1), getattr(args, "dry_run", False),
                  staging=getattr(args, "staging", STAGING))
 
 
