@@ -50,7 +50,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: pwhl-condensed
-              image: ghcr.io/jauderho/yt-dlp:2026.12.12@sha256:53a283f4b9cfe5a8314e6504eb9072941c80fdb2a224d277dccdb0fe37e78576
+              image: ghcr.io/jauderho/yt-dlp:2026.12.12@sha256:e6912131f18f84b9117464cf3183b6d45de3f3a370fb26edeb13abbdc0bdaeb7
               command: ["python3", "/app/pwhl_condensed.py"]
               securityContext:
                 allowPrivilegeEscalation: false
