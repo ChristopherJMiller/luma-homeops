@@ -60,7 +60,10 @@ FAILED_MARKER = ".disc-remux-failed"
 LOCK_NAME = ".disc-remux.lock"
 TMDB_OVERRIDE = ".disc-remux-tmdb"
 TITLE_OVERRIDE = ".disc-remux-title"
-VIDEO_EXTENSIONS = {".mkv", ".mp4", ".m4v", ".avi"}
+# Old Media grabs come here too, and old releases are often .mpg, .wmv or .ogm.
+# No .m2ts: a Blu-ray folder must stay "not a DVD".
+VIDEO_EXTENSIONS = {".mkv", ".mp4", ".m4v", ".avi", ".mpg", ".mpeg", ".wmv", ".divx", ".ogm", ".mov", ".ts",
+                    ".flv", ".webm"}
 
 # A DVD's feature is at least this long; shorter titles are menus, trailers,
 # FBI warnings and extras. Baby Einstein features run about 30 minutes.
@@ -84,10 +87,11 @@ MIN_VIDEO_PACKETS_PER_SECOND = 1.0
 MIN_DURATION_RATIO = 0.90
 CHECK_SECONDS = 120
 MAX_DECODE_ERRORS = 25
-# Radarr's quality profile for a movie whose file came from a disc: DVD is its
-# only quality and upgrades are off, so Radarr counts the movie as done. It is
-# defined in Recyclarr's config (cluster/applications/mega-media-release.yaml).
-DISC_PROFILE = "Disc"
+# Radarr's quality profile for a movie whose file came from a disc: upgrades
+# are off and any file meets its cutoff, so Radarr counts the movie as done. It
+# is defined in Recyclarr's config (cluster/applications/mega-media-release.yaml);
+# it was called Disc until 2026-12-22.
+DISC_PROFILE = "Old Media"
 # Room to leave on the media volume beyond the size of the disc itself.
 FREE_MARGIN = 2 * 1024**3
 COMMAND_TIMEOUT = 15 * 60
@@ -478,8 +482,9 @@ class Radarr(Api):
         quality = item.get("quality") or {"revision": {"version": 1, "real": 0, "isRepack": False}}
         # A copy of a DVD is DVD, whatever Radarr guesses from the file: it
         # called the first one WEBDL-720p (2026-12-22). A plain video keeps the
-        # guess unless Radarr has none.
-        if from_disc or (quality.get("quality") or {}).get("name") in (None, "Unknown", "DVD-R", "BR-DISK"):
+        # guess, Unknown included (an Old Media grab can be just that), unless
+        # Radarr has none or names a disc, which one file cannot be.
+        if from_disc or (quality.get("quality") or {}).get("name") in (None, "DVD-R", "BR-DISK"):
             quality = {**quality, "quality": self.dvd_quality()}
         languages = item.get("languages") or []
         if not languages or all(lang.get("name") == "Unknown" for lang in languages):

@@ -35,7 +35,8 @@ overwritten on the next sync.
 | `HD-1080p` | Sonarr | TRaSH WEB-1080p | all non-anime series, Ombi TV |
 | `Anime-1080p` | Sonarr | TRaSH [Anime] Remux-1080p minus Remux | series type `anime` (K-ON!, Chiikawa) |
 | `HD-1080p` | Radarr | TRaSH HD Bluray + WEB | all movies, Ombi movies |
-| `Disc` | Radarr | ours: DVD-R then DVD, upgrades off; brings the `disc` tag | movies that only exist on DVD (disc-remux) |
+| `Old Media` | Sonarr | ours: best that exists, Bluray-1080p down to SDTV, then Unknown; upgrades off | shows from before HD (Barney) |
+| `Old Media` | Radarr | ours: the same, with a whole DVD (DVD-R) above a DVDRip; brings the `disc` tag | movies from before HD, DVD-only ones included (disc-remux) |
 | `Ultra-HD` | Radarr | unmanaged | Ombi's approval-gated 4K requests |
 
 Deliberate deviations (SMR storage, no hardware transcode): upgrades stop at
@@ -43,6 +44,17 @@ score 1700 (TRaSH: 10000), 1080p sizes capped (Sonarr WEB 130, Radarr WEB 100 /
 Bluray 130 MB/min), anime `min_format_score: 0` (Usenet WEB posts rarely match
 TRaSH's fansub tiers). No Remux, no BR-DISK, no x265 at 1080p — Plex can't play
 `.iso` and HEVC/DV/TrueHD forces CPU transcodes.
+
+**Old Media** (both apps) is for things made before HD, where there is no
+1080p to wait for: Barney, Baby Einstein. It takes the best release that
+exists, from Bluray-1080p down to SDTV and then `Unknown` (a release whose
+name gives no quality, like Barney's `Barney.and.Friends-1x01-<title>`), and
+the first file is the last: upgrades are off and every file meets the
+cutoff. An Unknown release must be at least 2 MB/min, the only check
+possible before downloading (set by the reconciler, `arrs.<app>.qualityDefinitions`,
+because TRaSH's guide has no Unknown size). In Radarr the profile also sends
+the movie's grabs through disc-remux (below), which turns a whole DVD into
+the movie. To use it: set the series or movie to `Old Media`, then search.
 
 The guide is pinned (`settings.resource_providers[].reference`). To take TRaSH
 updates: bump the sha, and first run a one-off Job with
@@ -193,9 +205,9 @@ scratch volume, and `/media/complete/disc/`, for a disc copied in by hand:
 3. It checks the copy decodes.
 4. It imports the MKV into the movie in Radarr as `DVD` quality. The MKV is
    already on Radarr's volume, so the import is a rename. Then it moves the
-   movie to the `Disc` profile, where DVD is the cutoff and upgrades are off,
-   so Radarr counts the movie as done: no upgrade searches and no "cutoff
-   unmet". To let Radarr look for an HD release after all, put the movie back
+   movie to the `Old Media` profile, where upgrades are off and any file
+   meets the cutoff, so Radarr counts the movie as done: no upgrade searches
+   and no "cutoff unmet". To let Radarr look for an HD release after all, put the movie back
    on `HD-1080p`.
 5. It deletes the disc files and the staging folder.
 
@@ -205,10 +217,11 @@ once. That's the same as any other movie.
 Design: `docs/superpowers/specs/2026-12-22-disc-remux-design.md`.
 
 **Getting a movie from DVD, through Radarr.** In Radarr, edit the movie and
-set its quality profile to **`Disc`**, then search. The profile brings the
+set its quality profile to **`Old Media`**, then search. The profile brings the
 `disc` tag (an auto-tagging rule), and a movie with that tag downloads
-through the second client, `SABnzbd (disc)`, into category `disc`. `Disc`
-takes a whole disc (Radarr calls a DVD5/DVD9 post `DVD-R`) before a DVDRip
+through the second client, `SABnzbd (disc)`, into category `disc`, for
+every grab, disc or not (Radarr picks a client by the movie's tags, not the
+release; disc-remux imports a plain video as it is). `Old Media` takes a whole disc (Radarr calls a DVD5/DVD9 post `DVD-R`) before a DVDRip
 (`DVD`), and a full disc of a short film fits its size limit (DVD-R up to 400
 MB/min, set by the reconciler). The reconciler owns the tag, the client, the
 rule and a Remote Path Mapping (`/incomplete/disc-done/` to

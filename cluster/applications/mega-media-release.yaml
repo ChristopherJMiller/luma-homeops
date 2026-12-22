@@ -65,6 +65,13 @@ spec:
             mediaManagement:
               importExtraFiles: true
               extraFileExtensions: srt,ass,ssa,sub,idx
+            # Only Old Media allows Unknown, and a release's size is all Sonarr
+            # knows of it before downloading: at least SDTV's 2 MB/min. The
+            # reconciler sets it, since TRaSH's guide (and so Recyclarr) has no
+            # Unknown size.
+            qualityDefinitions:
+              Unknown:
+                minSize: 2
             # Requests stay where they were (middle's memory *requests* sit ~89%);
             # only the ceiling rises. A metadata refresh downloads full-size
             # TMDB/TVDB artwork and resizes it in-process — Radarr OOMKilled at
@@ -84,8 +91,8 @@ spec:
             mediaManagement:
               importExtraFiles: true
               extraFileExtensions: srt,ass,ssa,sub,idx
-            # Discs (docs/media.md, "Disc remux"). A movie on the Disc profile
-            # gets the `disc` tag, so its grabs go to this client and SABnzbd
+            # Old Media and discs (docs/media.md, "Disc remux"). A movie on the
+            # Old Media profile gets the `disc` tag, so its grabs go to this client and SABnzbd
             # category `disc`, which finishes on the SSD scratch; disc-remux
             # turns the disc into an MKV and imports it. Radarr must never see
             # the disc itself: it counts .iso and .vob as video and would import
@@ -94,17 +101,20 @@ spec:
             # download-folder health check passes; the jobs are never there.
             # DVD-R's size limit is the disc's, not the film's: a 3.5 GB DVD5 of
             # a 30-min film is ~120 MB/min (Radarr's default max is 100), a DVD9
-            # of a 25-min one ~340. Only the Disc profile allows DVD-R. Set by
+            # of a 25-min one ~340. Only Old Media allows DVD-R. Set by
             # the reconciler because TRaSH's guide, and so Recyclarr, has no
             # DVD-R size (sync --preview: "does not exist in the guide").
+            # Unknown: at least 2 MB/min, as in Sonarr (only Old Media allows it).
             qualityDefinitions:
               DVD-R:
                 maxSize: 400
+              Unknown:
+                minSize: 2
             extraDownloadClients:
               - name: SABnzbd (disc)
                 category: disc
                 tag: disc
-                autoTagQualityProfile: Disc
+                autoTagQualityProfile: Old Media
                 remotePathMapping:
                   remotePath: /incomplete/disc-done/
                   localPath: /media/complete/disc/
@@ -747,6 +757,30 @@ spec:
                         qualities: [WEBDL-480p, WEBRip-480p]
                       - name: DVD
                       - name: SDTV
+                  # Shows from before HD, like Barney (docs/media.md, "Old
+                  # Media"): the best release that exists, and the first file
+                  # is the last, as there is no 1080p to wait for. Unknown, at
+                  # the bottom, is a release whose name says no quality at all
+                  # (Barney's: "Barney.and.Friends-1x01-<title>", ~90 MB); HD
+                  # stays on top in case a remaster turns up.
+                  - name: Old Media
+                    upgrade:
+                      allowed: false
+                      until_quality: Unknown   # the cutoff: every file meets it, so nothing is "cutoff unmet"
+                    qualities:
+                      - name: Bluray-1080p
+                      - name: WEB 1080p
+                        qualities: [WEBDL-1080p, WEBRip-1080p, HDTV-1080p]
+                      - name: Bluray-720p
+                      - name: WEB 720p
+                        qualities: [WEBDL-720p, WEBRip-720p, HDTV-720p]
+                      - name: Bluray-576p
+                      - name: Bluray-480p
+                      - name: WEB 480p
+                        qualities: [WEBDL-480p, WEBRip-480p]
+                      - name: DVD
+                      - name: SDTV
+                      - name: Unknown
             radarr:
               radarr:
                 base_url: http://mm-radarr.media.svc.cluster.local:7878
@@ -773,20 +807,35 @@ spec:
                       allowed: true
                       until_quality: Bluray-1080p
                       until_score: 1700
-                  # Movies that only exist on DVD (disc-remux, docs/media.md
-                  # "Disc remux"). Radarr grabs a whole disc (DVD-R: what it calls
-                  # a DVD5/DVD9 post) before a DVDRip encode (DVD); the tag the
-                  # profile brings (auto-tagging) sends the grab to SABnzbd's disc
-                  # category. disc-remux imports the copy as DVD and moves a movie
-                  # here when it imports one of its discs. A DVD is as good as these
-                  # get: no upgrade search, no "cutoff unmet".
-                  - name: Disc
+                  # Movies from before HD, DVD-only ones included (docs/media.md,
+                  # "Old Media"): the best release that exists, and the first file
+                  # is the last. A whole disc (DVD-R: Radarr's name for a DVD5/DVD9
+                  # post) ranks above a DVDRip encode (DVD). The profile brings the
+                  # `disc` tag (auto-tagging), so every grab for these movies goes
+                  # to SABnzbd's disc category and disc-remux, which converts a disc
+                  # and imports a plain video as it is; it also moves a movie here
+                  # when it imports one of its discs. Unknown, at the bottom, is a
+                  # release whose name says no quality. Named Disc until 2026-12-22:
+                  # renamed in place, so its id and the auto-tag rule stand.
+                  - name: Old Media
                     upgrade:
                       allowed: false
-                      until_quality: DVD   # the cutoff; Radarr wants one even with upgrades off
+                      until_quality: Unknown   # the cutoff: every file meets it, so nothing is "cutoff unmet"
                     qualities:
+                      - name: Bluray-1080p
+                      - name: WEB 1080p
+                        qualities: [WEBDL-1080p, WEBRip-1080p, HDTV-1080p]
+                      - name: Bluray-720p
+                      - name: WEB 720p
+                        qualities: [WEBDL-720p, WEBRip-720p, HDTV-720p]
+                      - name: Bluray-576p
+                      - name: Bluray-480p
                       - name: DVD-R
+                      - name: WEB 480p
+                        qualities: [WEBDL-480p, WEBRip-480p]
                       - name: DVD
+                      - name: SDTV
+                      - name: Unknown
         # Rule-based cleanup (e.g. Love is Blind: keep only the airing season).
         # API-only, any node; UI is behind the oauth2 admin tier
         # (cluster/media/maintainerr-ingress.yaml) — it has no auth of its own.

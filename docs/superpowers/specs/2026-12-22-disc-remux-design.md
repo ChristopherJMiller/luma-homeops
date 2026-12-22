@@ -95,13 +95,15 @@ hasn't been made yet.
 
 **Quality: DVD, and the movie is done.** Radarr reads the remux as Unknown or
 DVD-R, or guesses (WEBDL-720p for the first one). The job imports it as
-`DVD`, then moves the movie to the Recyclarr-managed `Disc` profile: DVD is
-its only quality and its cutoff, and upgrades are off. On HD-1080p Radarr
+`DVD`, then moves the movie to the Recyclarr-managed `Old Media` profile
+(`Disc` until it was widened, below): upgrades are off and every file meets
+its cutoff. On HD-1080p Radarr
 listed every disc movie as "cutoff unmet" and kept searching for an HD
 release that, for these titles, does not exist. The trade: if one ever
 appears, Radarr won't take it unless someone moves the movie back to
 HD-1080p. A movie that only exists on disc is unlikely to get one. A plain
-video that lands in the category keeps its profile. If the profile is
+video that lands in the category keeps its profile and Radarr's quality,
+Unknown included. If the profile is
 missing, the job logs that and the import stands.
 
 **Failures stop once.** A job a person has to fix gets `.disc-remux-failed`
@@ -145,13 +147,13 @@ Argo with no new image. The image changes only when nixpkgs does, and its pin
 moves by hand (sharp edge 6; the Renovate rule never automerges).
 
 **Radarr grabs discs itself (2026-12-22, mega-media 0.15).** A movie on the
-`Disc` profile gets the `disc` tag from an auto-tagging rule. Radarr sends a
+`Old Media` profile gets the `disc` tag from an auto-tagging rule. Radarr sends a
 tagged movie's grabs to the download clients sharing its tag, and everything
 else to the untagged ones, so the second client, `SABnzbd (disc)` (category
 `disc`, tag `disc`), takes exactly the disc movies. The chart's reconciler
 manages the tag, the client, the rule and a Remote Path Mapping
 (`arrs.<svc>.extraDownloadClients`), and never writes the client without its
-tag: untagged, it would take a share of every normal grab. `Disc` allows
+tag: untagged, it would take a share of every normal grab. `Old Media` ranks
 DVD-R (what Radarr calls a DVD5/DVD9 post) above DVD (a DVDRip), with
 upgrades off. DVD-R's size limit is raised to 400 MB/min by the reconciler
 (`qualityDefinitions`), because a full disc of a 30-minute film is about 120
@@ -181,6 +183,21 @@ retries next run and marks nothing.
 Radarr searches movie categories only (Prowlarr's sync: `2000` and its
 children, including Movies/DVD), so discs posted under TV, like Baby
 Einstein's, are still hand grabs.
+
+**Disc became Old Media (2026-12-22).** Discs are one case of a wider one:
+things made before HD, whose best copy is SD or a release named with no
+quality at all (Barney and Friends: two releases for its first episode, both
+`Unknown`, 91 MB). `Old Media` exists in Sonarr and Radarr: the ladder from
+Bluray-1080p down to SDTV, then Unknown, best first, with upgrades off and
+Unknown as the cutoff so every file meets it. Radarr's is the `Disc` profile
+renamed in place, so its id, its movies and the auto-tag rule stood. Every
+grab for a Radarr Old Media movie takes the disc route, as Radarr picks a
+download client by the movie's tags, not by the release. So disc-remux imports
+a plain video as it is, takes the older containers (.mpg, .wmv, .ogm, .ts
+and more), and leaves a plain video's quality as Radarr reads it, Unknown
+included. An Unknown release must be at least 2 MB/min, SDTV's floor, set by
+the reconciler: a release's size is all an *arr knows of it before
+downloading.
 
 ## Not built (yet)
 

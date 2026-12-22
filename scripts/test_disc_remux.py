@@ -299,7 +299,7 @@ DVD = {"id": 2, "name": "DVD", "source": "dvd", "resolution": 480}
 class RadarrSim:
     """Just enough Radarr: a library, a queue, parse, and manual import that moves files."""
 
-    def __init__(self, movies, queue=(), root=None, profiles=({"id": 4, "name": "HD-1080p"}, {"id": 9, "name": "Disc"})):
+    def __init__(self, movies, queue=(), root=None, profiles=({"id": 4, "name": "HD-1080p"}, {"id": 9, "name": "Old Media"})):
         self.movies = {mv["id"]: dict(mv, hasFile=False, qualityProfileId=4) for mv in movies}
         self.profiles = list(profiles)
         self.queue, self.imports, self.root = list(queue), [], root
@@ -335,7 +335,7 @@ class RadarrSim:
         return [
             {"path": str(f), "quality": {"quality": {"id": 5, "name": self.guess}, "revision": {"version": 1}},
              "languages": [], "releaseGroup": "AndreMor"}
-            for f in Path(params["folder"]).glob("*.mkv")
+            for f in sorted(Path(params["folder"]).iterdir()) if f.suffix in m.VIDEO_EXTENSIONS
         ]
 
     def editor(self, params, body):
@@ -388,7 +388,7 @@ def test_import_sets_dvd_quality_and_the_movies_language(tmp_path):
     video = job / "job.mkv"
     video.write_bytes(b"mkv")
     sim = RadarrSim([MOZART])
-    radarr_for(sim).import_file(134, video, "SABnzbd_nzo_abc", sleep=lambda s: None)
+    radarr_for(sim).import_file(134, video, "SABnzbd_nzo_abc", from_disc=True, sleep=lambda s: None)
     (sent,) = sim.imports
     assert sent["movieId"] == 134 and sent["downloadId"] == "SABnzbd_nzo_abc"
     assert sent["quality"]["quality"] == DVD  # Unknown -> DVD, revision kept
@@ -502,20 +502,43 @@ def test_a_disc_copy_imports_as_dvd_whatever_radarr_guesses(tmp_path):
     assert sim.imports[0]["quality"]["quality"] == DVD
 
 
-def test_the_disc_profile_is_recyclarrs_and_calls_a_dvd_done():
+def recyclarr_config():
     values = yaml.safe_load(VALUES.read_text())["spec"]["source"]["helm"]["valuesObject"]
     tags = type("Tags", (yaml.SafeLoader,), {})  # recyclarr.yml has `!env_var NAME`
     tags.add_multi_constructor("!", lambda loader, suffix, node: None)
-    profiles = yaml.load(values["recyclarr"]["config"], Loader=tags)["radarr"]["radarr"]["quality_profiles"]
-    (disc,) = [p for p in profiles if p["name"] == m.DISC_PROFILE]
-    assert disc["upgrade"] == {"allowed": False, "until_quality": "DVD"}
-    # DVD-R first: Radarr calls a DVD5/DVD9 post DVD-R, and a whole disc beats a DVDRip encode.
-    assert [q["name"] for q in disc["qualities"]] == ["DVD-R", "DVD"]
+    return values, yaml.load(values["recyclarr"]["config"], Loader=tags)
+
+
+def test_old_media_is_recyclarrs_and_calls_any_file_done():
+    values, config = recyclarr_config()
+    for app in ("radarr", "sonarr"):
+        (old,) = [p for p in config[app][app]["quality_profiles"] if p["name"] == m.DISC_PROFILE]
+        # the first file is the last, and every file meets the cutoff
+        assert old["upgrade"] == {"allowed": False, "until_quality": "Unknown"}
+        ladder = [q["name"] for q in old["qualities"]]
+        assert ladder[0] == "Bluray-1080p" and ladder[-1] == "Unknown"
+        # all an *arr knows of an Unknown release is its size; the reconciler sets
+        # it, as Recyclarr cannot (not in TRaSH's guide)
+        assert values["arrs"][app]["qualityDefinitions"]["Unknown"]["minSize"] >= 2
+    ladder = [q["name"] for q in [p for p in config["radarr"]["radarr"]["quality_profiles"]
+                                  if p["name"] == m.DISC_PROFILE][0]["qualities"]]
+    # Radarr calls a DVD5/DVD9 post DVD-R: a whole disc beats a DVDRip encode (DVD).
+    assert ladder.index("DVD-R") < ladder.index("DVD")
     # Recyclarr cannot size DVD-R (not in TRaSH's guide); the reconciler does.
-    sizes = [q["name"] for q in yaml.load(values["recyclarr"]["config"], Loader=tags)["radarr"]["radarr"]
-             ["quality_definition"]["qualities"]]
-    assert "DVD-R" not in sizes
+    assert "DVD-R" not in [q["name"] for q in config["radarr"]["radarr"]["quality_definition"]["qualities"]]
+    assert values["arrs"]["radarr"]["extraDownloadClients"][0]["autoTagQualityProfile"] == m.DISC_PROFILE
     assert values["arrs"]["radarr"]["qualityDefinitions"]["DVD-R"]["maxSize"] >= 300  # a DVD5 of a 25-min film: ~120 MB/min
+
+
+def test_an_old_plain_video_keeps_unknown_and_its_profile(tmp_path):
+    root = tmp_path / "disc"
+    job = root / "Some.Old.Special-1x01 {tmdb-46843}"
+    job.mkdir(parents=True)
+    (job / "special.mpg").write_bytes(b"mpg")  # .mpg: old releases are
+    sim = RadarrSim([MOZART])  # guesses Unknown
+    assert drain(root, radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy) == 0
+    assert sim.imports[0]["quality"]["quality"]["name"] == "Unknown"
+    assert sim.movies[134]["hasFile"] and sim.movies[134]["qualityProfileId"] == 4
 
 
 def test_a_plain_video_keeps_radarrs_quality(tmp_path):
