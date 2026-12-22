@@ -9,7 +9,7 @@ spec:
   source:
     repoURL: https://realliance.github.io/helm-mega-media
     chart: mega-media
-    targetRevision: 0.14.0
+    targetRevision: 0.14.2
     helm:
       releaseName: mm
       valuesObject:
@@ -605,14 +605,15 @@ spec:
             priority = -100
             # DVD downloads for the disc-remux CronJob (cluster/media/disc-remux.yaml),
             # which turns each into an MKV of its feature and imports it into Radarr.
-            # Grab into it by hand: docs/media.md, section Disc remux. No apostrophes
-            # anywhere in this ini: the chart writes it inside a single-quoted sh echo.
+            # Grab into it by hand: docs/media.md, section Disc remux. It finishes on
+            # the SSD scratch volume, next to download_dir, so completing a job is a
+            # rename, and disc-remux writes only the MKV to the HDDs.
             [[disc]]
             name = disc
             order = 6
             pp = ""
             script = Default
-            dir = disc
+            dir = /incomplete/disc-done
             newzbin = ""
             priority = -100
 
