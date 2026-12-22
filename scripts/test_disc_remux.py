@@ -382,6 +382,17 @@ def test_drain_imports_a_disc_and_cleans_up(tmp_path):
     assert sab_sim.deleted == ["SABnzbd_nzo_abc"]
 
 
+def test_sabnzbd_history_storage_can_be_the_disc_file_itself(tmp_path):
+    # A job that ends as one file (a disc that is a single .iso) has that
+    # file as its storage, not the folder (seen live, 2026-12-22).
+    job = tmp_path / "Baby Einstein Baby Beethoven {tmdb-13865}"
+    iso = str(job / "Baby Einstein - Baby Beethoven (USA).iso")
+    assert m.nzo_for(job, {os.path.normpath(iso): "SABnzbd_nzo_iso"}) == "SABnzbd_nzo_iso"
+    assert m.nzo_for(job, {str(job): "SABnzbd_nzo_dir"}) == "SABnzbd_nzo_dir"
+    # a sibling whose name starts the same is not inside the job
+    assert m.nzo_for(job, {str(job) + " (2)/x.iso": "SABnzbd_nzo_other"}) is None
+
+
 def test_drain_takes_both_queue_folders_oldest_first(tmp_path):
     ssd, media = tmp_path / "ssd" / "disc-done", tmp_path / "media" / "disc"
     movies = [dict(MOZART, id=i, tmdbId=1000 + i) for i in range(2)]

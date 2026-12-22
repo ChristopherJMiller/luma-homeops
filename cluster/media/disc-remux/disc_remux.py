@@ -321,7 +321,11 @@ class Sab(Api):
         return self.request("/api", {**params, "apikey": self.key, "output": "json"})
 
     def history_ids(self, category: str) -> dict[str, str]:
-        """Completed job folder -> nzo_id, so a job's history entry can go when it does."""
+        """Completed job storage path -> nzo_id, so a job's history entry can go when it does.
+
+        `storage` is the job folder, or the file itself when the job ended as
+        one file (a disc that is a single .iso): see `nzo_for`.
+        """
         slots = (self.call(mode="history", category=category, limit=500) or {}).get("history", {}).get("slots", [])
         return {os.path.normpath(s["storage"]): s["nzo_id"] for s in slots if s.get("storage")}
 
@@ -426,6 +430,15 @@ def title_override(job: Path) -> int | None:
 # --- The drain -------------------------------------------------------------
 
 
+def nzo_for(job: Path, history: dict[str, str]) -> str | None:
+    """The SABnzbd job whose storage is this folder, or a file inside it."""
+    folder = os.path.normpath(str(job))
+    if folder in history:
+        return history[folder]
+    inside = [nzo for path, nzo in history.items() if path.startswith(folder + os.sep)]
+    return inside[0] if len(inside) == 1 else None
+
+
 def remove_job(job: Path, root: Path) -> None:
     """Delete a finished job's folder (or its staging folder), and nothing outside `root`."""
     if not job.exists():
@@ -450,7 +463,7 @@ def process(job: Path, root: Path, staging: Path, radarr: Radarr, sab: Sab | Non
             history: dict[str, str], dry_run: bool = False, run=subprocess.run,
             free=shutil.disk_usage) -> str:
     """One job, start to finish. Returns what happened: imported or planned."""
-    nzo_id = history.get(os.path.normpath(str(job)))
+    nzo_id = nzo_for(job, history)
     movie_id, how = radarr.movie_id(job, nzo_id)
     log(f"  movie {movie_id} ({how})")
     output = staged_output(job, staging)
