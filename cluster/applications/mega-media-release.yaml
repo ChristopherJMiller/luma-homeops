@@ -9,7 +9,7 @@ spec:
   source:
     repoURL: https://realliance.github.io/helm-mega-media
     chart: mega-media
-    targetRevision: 0.14.2
+    targetRevision: 0.15.1
     helm:
       releaseName: mm
       valuesObject:
@@ -35,9 +35,11 @@ spec:
           # advance the pin to a metrics-serving build. Pinning (vs :latest) still
           # forces the kubelet to pull instead of reusing a cached `:latest`.
           mode: deployment
-          # c541948 (chart 0.14.0): per-*arr SAB field names, Plex Connect,
+          # 0c8762d (chart 0.15.1): tag-routed extra download clients
+          # (arrs.radarr.extraDownloadClients) and qualityDefinitions.
+          # c541948 (0.14.0) brought per-*arr SAB field names, Plex Connect and
           # mediaManagement.
-          tag: c541948
+          tag: 0c8762d
           # Sonarr/Radarr tell Plex to rescan the touched folder on import,
           # upgrade, rename and delete. Same Plex token Ombi uses.
           plexNotify:
@@ -82,6 +84,30 @@ spec:
             mediaManagement:
               importExtraFiles: true
               extraFileExtensions: srt,ass,ssa,sub,idx
+            # Discs (docs/media.md, "Disc remux"). A movie on the Disc profile
+            # gets the `disc` tag, so its grabs go to this client and SABnzbd
+            # category `disc`, which finishes on the SSD scratch; disc-remux
+            # turns the disc into an MKV and imports it. Radarr must never see
+            # the disc itself: it counts .iso and .vob as video and would import
+            # the image as the movie. The mapping points the category at a
+            # folder Radarr has (disc-remux's hand-copy queue) so its
+            # download-folder health check passes; the jobs are never there.
+            # DVD-R's size limit is the disc's, not the film's: a 3.5 GB DVD5 of
+            # a 30-min film is ~120 MB/min (Radarr's default max is 100), a DVD9
+            # of a 25-min one ~340. Only the Disc profile allows DVD-R. Set by
+            # the reconciler because TRaSH's guide, and so Recyclarr, has no
+            # DVD-R size (sync --preview: "does not exist in the guide").
+            qualityDefinitions:
+              DVD-R:
+                maxSize: 400
+            extraDownloadClients:
+              - name: SABnzbd (disc)
+                category: disc
+                tag: disc
+                autoTagQualityProfile: Disc
+                remotePathMapping:
+                  remotePath: /incomplete/disc-done/
+                  localPath: /media/complete/disc/
             resources:
               requests:
                 memory: 300Mi
@@ -224,10 +250,13 @@ spec:
                 name: usenet-user-pass
                 key: password
               connections: 40
-          # TEMPORARY (2026-10-05): bandwidth_max = 8M caps downloads at 8 MB/s
-          # for the ~207-episode backfill. Every finished file lands on mm-media
-          # (SMR HDDs, x3 replicas); >~25 GiB of sustained writes collapses OSD
-          # latency (2026-09-21 ingest). Set back to "" once the backfill drains.
+          # bandwidth_max = 8M caps downloads at 8 MB/s, and it stays: every
+          # finished file lands on mm-media (SMR HDDs, x3 replicas), and ~25 GiB
+          # of sustained writes collapses OSD latency (2026-09-21 ingest). Set
+          # 2026-10-05 for a backfill; on 2026-12-22 an hour at this cap still
+          # took the HDD OSDs to 2-5.7 s commit latency for two hours. The WAN
+          # is not the limit (gigabit; this is ~7% of it). Raising it needs
+          # flash for BlueStore DB/WAL first (CLAUDE.md sharp edge 1).
           ini: |
             helpful_warnings = 1
             host_whitelist = "sabnzbd.chrismiller.xyz"
@@ -744,15 +773,19 @@ spec:
                       allowed: true
                       until_quality: Bluray-1080p
                       until_score: 1700
-                  # Disc rips (disc-remux, docs/media.md "Disc remux"). A DVD
-                  # is as good as these get: no upgrade search, no "cutoff
-                  # unmet". disc-remux moves a movie here when it imports the
-                  # movie from a disc; nothing else uses it.
+                  # Movies that only exist on DVD (disc-remux, docs/media.md
+                  # "Disc remux"). Radarr grabs a whole disc (DVD-R: what it calls
+                  # a DVD5/DVD9 post) before a DVDRip encode (DVD); the tag the
+                  # profile brings (auto-tagging) sends the grab to SABnzbd's disc
+                  # category. disc-remux imports the copy as DVD and moves a movie
+                  # here when it imports one of its discs. A DVD is as good as these
+                  # get: no upgrade search, no "cutoff unmet".
                   - name: Disc
                     upgrade:
                       allowed: false
                       until_quality: DVD   # the cutoff; Radarr wants one even with upgrades off
                     qualities:
+                      - name: DVD-R
                       - name: DVD
         # Rule-based cleanup (e.g. Love is Blind: keep only the airing season).
         # API-only, any node; UI is behind the oauth2 admin tier

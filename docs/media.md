@@ -35,7 +35,7 @@ overwritten on the next sync.
 | `HD-1080p` | Sonarr | TRaSH WEB-1080p | all non-anime series, Ombi TV |
 | `Anime-1080p` | Sonarr | TRaSH [Anime] Remux-1080p minus Remux | series type `anime` (K-ON!, Chiikawa) |
 | `HD-1080p` | Radarr | TRaSH HD Bluray + WEB | all movies, Ombi movies |
-| `Disc` | Radarr | ours: DVD only, upgrades off | movies imported from a disc (disc-remux) |
+| `Disc` | Radarr | ours: DVD-R then DVD, upgrades off; brings the `disc` tag | movies that only exist on DVD (disc-remux) |
 | `Ultra-HD` | Radarr | unmanaged | Ombi's approval-gated 4K requests |
 
 Deliberate deviations (SMR storage, no hardware transcode): upgrades stop at
@@ -58,12 +58,16 @@ updates: bump the sha, and first run a one-off Job with
   re-benchmarked every boot). The ini is regenerated from values on every start.
 - New releases (aired < 14 days) are queued at High priority
   (`sabnzbd.downloadClient.recentPriority: 1`), so they overtake any backlog.
-- **Bulk backfills must be throttled.** Every finished file is written to SMR
-  HDDs x3; >~25 GiB of sustained writes collapses OSD latency
-  (see the `known_smr_bulk_writes` incident). For anything bigger than a few
-  episodes: set `bandwidth_max = 8M` in the ini via git, feed searches in small
-  batches, watch `ceph osd perf` (pause SAB above ~1.5 s sustained), and set it
-  back to `""` when the queue drains. Normal daily use runs at full speed.
+- **Downloads are capped at 8 MB/s (`bandwidth_max = 8M`), and that is the
+  SMR HDDs' limit, not the network's.** Every finished file is written to SMR
+  HDDs x3; ~25 GiB of sustained writes collapses OSD latency (see the
+  `known_smr_bulk_writes` incident). The cap began as a backfill throttle
+  (2026-10-05) and stays: on 2026-12-22 an hour of downloading at the cap
+  still took the HDD OSDs to 2-5.7 s commit latency for two hours. The WAN is
+  gigabit (980 Mb/s peak) and the cap is ~7% of it, so raising it would not
+  hurt other devices, but the disks need flash for BlueStore DB/WAL first
+  (CLAUDE.md sharp edge 1). For a big backfill, feed searches in small
+  batches and watch `ceph osd perf`: pause SABnzbd above ~1.5 s sustained.
 
 ## Plex
 
@@ -174,8 +178,9 @@ has been transient (2026-12-14); the next night retries the video.
 ## Disc remux (DVD downloads into Radarr)
 
 For films that only exist on usenet as DVD discs (VIDEO_TS folders or .iso),
-such as the Baby Einstein DVDs. Radarr can't find or import these, so they're
-grabbed by hand into SABnzbd's **`disc`** category. The `disc-remux` CronJob
+such as the Baby Einstein DVDs. Radarr can't import a disc, so discs go to
+SABnzbd's **`disc`** category, grabbed by Radarr (below) or by hand. The
+`disc-remux` CronJob
 (`cluster/media/disc-remux.yaml`, every 5 min) then drains
 `/incomplete/disc-done/`, where SABnzbd finishes the category on its SSD
 scratch volume, and `/media/complete/disc/`, for a disc copied in by hand:
@@ -199,7 +204,32 @@ once. That's the same as any other movie.
 
 Design: `docs/superpowers/specs/2026-12-22-disc-remux-design.md`.
 
-**Grabbing.** The movie must already be in Radarr. Search NZBGeek in Prowlarr
+**Getting a movie from DVD, through Radarr.** In Radarr, edit the movie and
+set its quality profile to **`Disc`**, then search. The profile brings the
+`disc` tag (an auto-tagging rule), and a movie with that tag downloads
+through the second client, `SABnzbd (disc)`, into category `disc`. `Disc`
+takes a whole disc (Radarr calls a DVD5/DVD9 post `DVD-R`) before a DVDRip
+(`DVD`), and a full disc of a short film fits its size limit (DVD-R up to 400
+MB/min, set by the reconciler). The reconciler owns the tag, the client, the
+rule and a Remote Path Mapping (`/incomplete/disc-done/` to
+`/media/complete/disc/`), from `arrs.radarr.extraDownloadClients` in the site
+values. Radarr only searches movie categories, so a disc posted under TV (Baby
+Einstein was) still needs a hand grab.
+
+While a finished disc waits for disc-remux (up to a few minutes), Radarr's
+queue shows "path does not exist" and its health page a "download folder"
+error. That's by design: Radarr must never reach the disc, because it counts
+`.iso` and `.vob` as video and would import the image as the movie. The job
+imports the MKV against the download, which clears the queue entry, and asks
+Radarr to recheck its health, which clears the error.
+
+A download Radarr grabbed that can't become the movie (it didn't decrypt,
+it's damaged, it's too short, it holds no film, it isn't a DVD) is
+**blocklisted** in Radarr and removed from SABnzbd, and Radarr searches for
+the next release. Only a problem a person has to solve (titles tied for
+longest, a bad override) gets a `.disc-remux-failed` marker.
+
+**Grabbing by hand.** The movie must already be in Radarr. Search NZBGeek in Prowlarr
 (these posts are often under TV categories). Prefer `NTSC.USA` and the
 smallest `DVD5` that's the whole film. Send it to SABnzbd with category `disc`
 and put the movie's TMDB id in the job name as `{tmdb-<id>}`, for example

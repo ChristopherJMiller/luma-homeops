@@ -144,15 +144,46 @@ ConfigMap, the same split as `pwhl-condensed`. A script change ships through
 Argo with no new image. The image changes only when nixpkgs does, and its pin
 moves by hand (sharp edge 6; the Renovate rule never automerges).
 
+**Radarr grabs discs itself (2026-12-22, mega-media 0.15).** A movie on the
+`Disc` profile gets the `disc` tag from an auto-tagging rule. Radarr sends a
+tagged movie's grabs to the download clients sharing its tag, and everything
+else to the untagged ones, so the second client, `SABnzbd (disc)` (category
+`disc`, tag `disc`), takes exactly the disc movies. The chart's reconciler
+manages the tag, the client, the rule and a Remote Path Mapping
+(`arrs.<svc>.extraDownloadClients`), and never writes the client without its
+tag: untagged, it would take a share of every normal grab. `Disc` allows
+DVD-R (what Radarr calls a DVD5/DVD9 post) above DVD (a DVDRip), with
+upgrades off. DVD-R's size limit is raised to 400 MB/min by the reconciler
+(`qualityDefinitions`), because a full disc of a 30-minute film is about 120
+and TRaSH's guide, and so Recyclarr, has no DVD-R size.
+
+Radarr must never see the disc. It treats `.iso`, `.img` and `.vob` as DVD
+video, so with the SSD scratch mounted, completed-download handling would
+import the disc image as the movie before the job ran. The category stays on
+a volume Radarr doesn't mount, and the Remote Path Mapping points it at
+`/media/complete/disc/` only so the download-folder health check passes.
+While a disc waits, Radarr reports the download path missing (queue warning,
+plus a health error raised by the failed import); the job imports with the
+download id, which clears the queue entry, then sends `CheckHealth`, which
+clears the error instead of leaving it until the next scheduled check, hours
+later.
+
+A download Radarr grabbed that can't become the movie is a `BadRelease`: it
+didn't decrypt or decode, the copy is short, ffmpeg or lsdvd failed, every
+long title is still pictures, or it holds no disc. The job blocklists it
+through Radarr's queue (`removeFromClient`, `blocklist`, no
+`skipRedownload`), so Radarr deletes the SABnzbd job and searches for the
+next release. Anything a person must decide (tied titles, a bad override,
+which movie) is marked as before. A hand-grabbed disc has no queue entry, so
+every failure stops for a person. If Radarr is down while rejecting, the job
+retries next run and marks nothing.
+
+Radarr searches movie categories only (Prowlarr's sync: `2000` and its
+children, including Movies/DVD), so discs posted under TV, like Baby
+Einstein's, are still hand grabs.
+
 ## Not built (yet)
 
-- **Radarr grabbing discs itself.** A `disc` Radarr tag, a second SABnzbd
-  download client limited to that tag with category `disc`, and a
-  Recyclarr-managed `Disc` profile that allows DVD-R. The reconciler in
-  `helm-mega-media` manages exactly one download client per arr, so this is
-  a chart feature first. It also wouldn't have found Baby Einstein, which is
-  posted under TV categories that Radarr doesn't search. Worth it if hand grabs
-  become routine.
 - **Blu-ray (BR-DISK).** Needs playlist selection (MakeMKV or a BD-aware
   tool). The script refuses a job with no VIDEO_TS or .iso.
 - **Re-encoding** (deinterlace, smaller files). Plex direct-plays MPEG-2 on

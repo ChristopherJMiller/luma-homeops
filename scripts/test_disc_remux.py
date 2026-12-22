@@ -110,7 +110,7 @@ def test_pick_passes_over_a_longer_title_of_still_pictures():
 
 
 def test_pick_with_nothing_but_stills_needs_a_person():
-    with pytest.raises(m.NeedsAttention, match=r"passed over title 4, title 2, title 3: still pictures"):
+    with pytest.raises(m.BadRelease, match=r"passed over title 4, title 2, title 3: still pictures"):
         m.pick({Path("santa.iso"): SANTA}, run=FakeRun(stills={2, 3, 4}))
 
 
@@ -303,6 +303,7 @@ class RadarrSim:
         self.movies = {mv["id"]: dict(mv, hasFile=False, qualityProfileId=4) for mv in movies}
         self.profiles = list(profiles)
         self.queue, self.imports, self.root = list(queue), [], root
+        self.rejected, self.commands, self.reject_status = [], [], 200
 
     def routes(self):
         r = {
@@ -316,6 +317,9 @@ class RadarrSim:
             ("GET", "/api/v3/qualityprofile"): lambda p, b: self.profiles,
             ("PUT", "/api/v3/movie/editor"): self.editor,
         }
+        for record in self.queue:
+            if "id" in record:
+                r[("DELETE", f"/api/v3/queue/{record['id']}")] = lambda p, b, rid=record["id"]: self.reject(rid, p)
         for mid in self.movies:
             r[("GET", f"/api/v3/movie/{mid}")] = lambda p, b, mid=mid: dict(self.movies[mid], originalLanguage={"id": 1, "name": "English"})
         return r
@@ -340,7 +344,18 @@ class RadarrSim:
             self.movies[mid]["qualityProfileId"] = body["qualityProfileId"]
         return [self.movies[mid] for mid in body["movieIds"]]
 
+    def reject(self, rid, params):
+        if self.reject_status >= 500:
+            return urllib.error.HTTPError(f"http://radarr/api/v3/queue/{rid}", self.reject_status, "down", {},
+                                          io.BytesIO(b""))
+        self.rejected.append((rid, params))
+        self.queue = [q for q in self.queue if q.get("id") != rid]
+        return {}
+
     def command(self, params, body):
+        self.commands.append(body["name"])
+        if body["name"] == "CheckHealth":
+            return {"id": 8, "status": "queued"}
         assert body["name"] == "ManualImport" and body["importMode"] == "move"
         for f in body["files"]:
             self.imports.append(f)
@@ -493,7 +508,14 @@ def test_the_disc_profile_is_recyclarrs_and_calls_a_dvd_done():
     tags.add_multi_constructor("!", lambda loader, suffix, node: None)
     profiles = yaml.load(values["recyclarr"]["config"], Loader=tags)["radarr"]["radarr"]["quality_profiles"]
     (disc,) = [p for p in profiles if p["name"] == m.DISC_PROFILE]
-    assert disc["upgrade"]["allowed"] is False and [q["name"] for q in disc["qualities"]] == ["DVD"]
+    assert disc["upgrade"] == {"allowed": False, "until_quality": "DVD"}
+    # DVD-R first: Radarr calls a DVD5/DVD9 post DVD-R, and a whole disc beats a DVDRip encode.
+    assert [q["name"] for q in disc["qualities"]] == ["DVD-R", "DVD"]
+    # Recyclarr cannot size DVD-R (not in TRaSH's guide); the reconciler does.
+    sizes = [q["name"] for q in yaml.load(values["recyclarr"]["config"], Loader=tags)["radarr"]["radarr"]
+             ["quality_definition"]["qualities"]]
+    assert "DVD-R" not in sizes
+    assert values["arrs"]["radarr"]["qualityDefinitions"]["DVD-R"]["maxSize"] >= 300  # a DVD5 of a 25-min film: ~120 MB/min
 
 
 def test_a_plain_video_keeps_radarrs_quality(tmp_path):
@@ -598,6 +620,65 @@ def test_drain_dry_run_changes_nothing(tmp_path):
     assert drain(root, radarr_for(RadarrSim([MOZART])), None, "disc", 2, dry_run=True, run=run, free=roomy) == 0
     assert job.exists() and not (job / m.FAILED_MARKER).exists() and not (tmp_path / "staging").exists()
     assert not any(c[0] == "ffmpeg" for c in run.calls)
+
+
+GRABBED = "Baby.Einstein.Baby.Mozart.1998.NTSC.DVD5-AndreMor"  # Radarr names the job after the release
+
+
+def grabbed_world(tmp_path):
+    """A disc Radarr grabbed: no {tmdb-} in the name, a queue entry keyed by the nzo_id."""
+    root = tmp_path / "disc"
+    job = disc_job(root, GRABBED)
+    sim = RadarrSim([MOZART], queue=[{"id": 71, "downloadId": "SABnzbd_nzo_r", "movieId": 134, "title": GRABBED}])
+    sab_sim = SabSim([{"storage": str(job), "nzo_id": "SABnzbd_nzo_r", "status": "Completed"}])
+    return root, job, sim, m.Sab("http://sab", "s", opener=FakeHttp(sab_sim.routes()))
+
+
+def test_a_grabbed_disc_imports_into_its_movie_and_rechecks_radarrs_health(tmp_path):
+    root, job, sim, sab = grabbed_world(tmp_path)
+    assert drain(root, radarr_for(sim), sab, "disc", 1, run=FakeRun(), free=roomy) == 0
+    assert sim.movies[134]["hasFile"] and sim.imports[0]["downloadId"] == "SABnzbd_nzo_r"
+    assert sim.commands == ["ManualImport", "CheckHealth"] and not job.exists()
+
+
+def test_a_hand_grabbed_disc_needs_no_health_recheck(tmp_path):
+    root = tmp_path / "disc"
+    disc_job(root)
+    sim = RadarrSim([MOZART])
+    assert drain(root, radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy) == 0
+    assert sim.commands == ["ManualImport"]
+
+
+def test_a_grabbed_disc_that_does_not_decode_is_blocklisted_for_another(tmp_path):
+    root, job, sim, sab = grabbed_world(tmp_path)
+    assert drain(root, radarr_for(sim), sab, "disc", 1, run=FakeRun(decode_errors=400), free=roomy) == 0
+    ((rid, params),) = sim.rejected
+    assert rid == 71 and params["blocklist"] == "true" and params["removeFromClient"] == "true"
+    assert params["skipRedownload"] == "false"  # Radarr searches for the next release
+    assert not job.exists() and not (tmp_path / "staging" / job.name).exists()
+    assert not sim.imports and not sim.movies[134]["hasFile"]
+
+
+def test_a_grabbed_disc_a_person_must_look_at_is_marked_not_blocklisted(tmp_path):
+    root, job, sim, sab = grabbed_world(tmp_path)
+    (job / m.TITLE_OVERRIDE).write_text("9")  # names a title the disc lacks: a person's mistake
+    assert drain(root, radarr_for(sim), sab, "disc", 1, run=FakeRun(), free=roomy) == 1
+    assert sim.rejected == [] and (job / m.FAILED_MARKER).exists()
+
+
+def test_a_hand_grabbed_disc_that_does_not_decode_stops_for_a_person(tmp_path):
+    root = tmp_path / "disc"
+    job = disc_job(root)
+    sim = RadarrSim([MOZART])
+    assert drain(root, radarr_for(sim), None, "disc", 1, run=FakeRun(decode_errors=400), free=roomy) == 1
+    assert "does not decode cleanly" in json.loads((job / m.FAILED_MARKER).read_text())["reason"]
+
+
+def test_radarr_down_while_rejecting_is_a_retry_not_a_mark(tmp_path):
+    root, job, sim, sab = grabbed_world(tmp_path)
+    sim.reject_status = 503
+    assert drain(root, radarr_for(sim), sab, "disc", 1, run=FakeRun(decode_errors=400), free=roomy) == 1
+    assert job.exists() and not (job / m.FAILED_MARKER).exists() and sim.rejected == []
 
 
 def test_drain_marks_a_failure_once_and_skips_it_afterwards(tmp_path):

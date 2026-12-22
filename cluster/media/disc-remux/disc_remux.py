@@ -108,6 +108,12 @@ class NeedsAttention(Exception):
     """Something a person has to look at. Mark the job failed with this reason."""
 
 
+class BadRelease(NeedsAttention):
+    """The download itself cannot become the movie (it did not decrypt, it is
+    damaged, it holds no disc or no film). Another release of the same movie
+    may well work, so a download Radarr grabbed is blocklisted and Radarr looks
+    for the next one; a hand-grabbed one stops for a person, like any other."""
+
 # --- Finding the disc and the feature -------------------------------------
 
 
@@ -174,7 +180,7 @@ def list_titles(source: Path, run=subprocess.run) -> list[Title]:
     titles = parse_lsdvd(proc.stdout)
     if not titles:
         said = (proc.stderr.strip() or proc.stdout.strip())[-300:]
-        raise NeedsAttention(f"lsdvd could not read {source.name} (exit {proc.returncode}): {said}")
+        raise BadRelease(f"lsdvd could not read {source.name} (exit {proc.returncode}): {said}")
     return titles
 
 
@@ -196,7 +202,7 @@ def choose(candidates: dict[Path, list[Title]], override: int | None = None) -> 
         if title.seconds >= MIN_FEATURE_SECONDS
     ]
     if not pool:
-        raise NeedsAttention(f"no title is longer than {MIN_FEATURE_SECONDS // 60} minutes")
+        raise BadRelease(f"no title is longer than {MIN_FEATURE_SECONDS // 60} minutes")
     longest = max(c.title.seconds for c in pool)
     near = [c for c in pool if c.title.seconds >= longest * NEAR_LONGEST]
     if len(near) >= AMBIGUOUS_AT:
@@ -235,7 +241,7 @@ def pick(candidates: dict[Path, list[Title]], override: int | None = None, run=s
             choice = choose(candidates)
         except NeedsAttention as err:
             if passed:
-                raise NeedsAttention(f"{err} (passed over {', '.join(passed)}: still pictures, not video)") from None
+                raise type(err)(f"{err} (passed over {', '.join(passed)}: still pictures, not video)") from None
             raise
         if not is_stills(choice.source, choice.title, run):
             return choice
@@ -256,7 +262,7 @@ def probe_streams(source: Path, title: int, run=subprocess.run) -> list[dict]:
         capture_output=True, text=True,
     )
     if proc.returncode != 0:
-        raise NeedsAttention(f"ffprobe could not open title {title}: {proc.stderr.strip()[-300:]}")
+        raise BadRelease(f"ffprobe could not open title {title}: {proc.stderr.strip()[-300:]}")
     return json.loads(proc.stdout).get("streams", [])
 
 
@@ -296,7 +302,7 @@ def verify(out: Path, expected: float, run=subprocess.run) -> None:
     """Fail if the copy is short or does not decode (encrypted or damaged)."""
     got = duration(out, run)
     if got < expected * MIN_DURATION_RATIO:
-        raise NeedsAttention(f"the copy runs {got:.0f}s but the title is {expected:.0f}s")
+        raise BadRelease(f"the copy runs {got:.0f}s but the title is {expected:.0f}s")
     proc = run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-t", str(CHECK_SECONDS),
                 "-i", str(out), "-map", "0:v:0", "-f", "null", "-"], capture_output=True, text=True)
     # Count what the decoder says. The null muxer also complains about the
@@ -307,7 +313,7 @@ def verify(out: Path, expected: float, run=subprocess.run) -> None:
     # ("[mpeg2video @ ...] ac-tex damaged", "invalid mb type").
     errors = [line for line in proc.stderr.splitlines() if line.strip() and not line.startswith("[null @")]
     if proc.returncode != 0 or len(errors) > MAX_DECODE_ERRORS:
-        raise NeedsAttention(
+        raise BadRelease(
             f"the copy does not decode cleanly ({len(errors)} errors in {CHECK_SECONDS}s): the disc may "
             f"still be encrypted or damaged. First error: {errors[0] if errors else proc.returncode}"
         )
@@ -333,7 +339,7 @@ def remux(choice: Choice, out: Path, run=subprocess.run, free=shutil.disk_usage)
     proc = run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         part.unlink(missing_ok=True)
-        raise NeedsAttention(f"ffmpeg failed: {proc.stderr.strip()[-400:]}")
+        raise BadRelease(f"ffmpeg failed: {proc.stderr.strip()[-400:]}")
     try:
         verify(part, choice.title.seconds, run)
     except NeedsAttention:
@@ -418,17 +424,35 @@ class Radarr(Api):
             if not found:
                 raise NeedsAttention(f"TMDB {tmdb} is not in Radarr; add the movie first")
             return found[0]["id"], f"tmdb {tmdb}"
-        if nzo_id:
-            queue = self.request("/api/v3/queue", {"pageSize": 1000}) or {}
-            for record in queue.get("records", []):
-                if record.get("downloadId", "").lower() == nzo_id.lower() and record.get("movieId"):
-                    return record["movieId"], "radarr queue"
+        if (record := self.queue_item(nzo_id)) and record.get("movieId"):
+            return record["movieId"], "radarr queue"
         parsed = self.request("/api/v3/parse", {"title": job.name}) or {}
         if (parsed.get("movie") or {}).get("id"):
             return parsed["movie"]["id"], "title match"
         raise NeedsAttention(
             f"cannot tell which movie this is; write its TMDB id to {TMDB_OVERRIDE} (or add {{tmdb-<id>}} to the name)"
         )
+
+    def queue_item(self, nzo_id: str | None) -> dict | None:
+        """Radarr's queue entry for a download it grabbed (downloadId = the nzo_id)."""
+        if not nzo_id:
+            return None
+        queue = self.request("/api/v3/queue", {"pageSize": 1000}) or {}
+        return next((r for r in queue.get("records", []) if r.get("downloadId", "").lower() == nzo_id.lower()), None)
+
+    def reject(self, record: dict) -> None:
+        """Blocklist a grabbed release and drop it from SABnzbd (job and files);
+        Radarr then searches for another (skipRedownload=false)."""
+        self.request(f"/api/v3/queue/{record['id']}", {"removeFromClient": "true", "blocklist": "true",
+                                                         "skipRedownload": "false", "changeCategory": "false"},
+                     method="DELETE")
+
+    def check_health(self) -> None:
+        """Re-run Radarr's health checks. While a disc it grabbed waits for this
+        job, Radarr cannot reach the download's folder (on purpose, it is the
+        SSD scratch) and raises a "download folder missing" health error that
+        otherwise stays up until its next scheduled check, hours later."""
+        self.request("/api/v3/command", body={"name": "CheckHealth"})
 
     def dvd_quality(self) -> dict:
         for definition in self.request("/api/v3/qualitydefinition"):
@@ -544,6 +568,26 @@ def remove_job(job: Path, root: Path) -> None:
     shutil.rmtree(real)
 
 
+def reject_release(job: Path, root: Path, staging: Path, radarr: Radarr, history: dict[str, str],
+                   err: BadRelease) -> bool:
+    """A download Radarr grabbed that cannot become the movie: blocklist it,
+    so Radarr grabs another release, and clear it away. Returns False for a
+    download Radarr does not track (it stops for a person instead)."""
+    record = radarr.queue_item(nzo_for(job, history))  # Transient propagates: retry next run
+    if record is None:
+        return False
+    try:
+        radarr.reject(record)
+    except NeedsAttention as refused:
+        log(f"  Radarr would not blocklist the release: {refused}")
+        return False
+    log(f"  REJECTED {record.get('title') or job.name}: {err}")
+    log("  Radarr blocklisted the release and will look for another")
+    remove_job(staged_output(job, staging).parent, staging)
+    remove_job(job, root)
+    return True
+
+
 def mark_failed(job: Path, reason: str) -> None:
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     (job / FAILED_MARKER).write_text(json.dumps({"at": stamp, "reason": reason}, indent=2) + "\n")
@@ -596,11 +640,16 @@ def process(job: Path, root: Path, staging: Path, radarr: Radarr, sab: Sab | Non
         output.parent.mkdir(parents=True, exist_ok=True)
         video = Path(shutil.move(str(videos[0]), str(output.parent / videos[0].name)))
     else:
-        raise NeedsAttention(f"no VIDEO_TS or .iso, and {len(videos)} video files")
+        raise BadRelease(f"no VIDEO_TS or .iso, and {len(videos)} video files")
     if dry_run:
         return "planned"
     from_disc = video.name == output.name
     radarr.import_file(movie_id, video, nzo_id, from_disc=from_disc)
+    if how == "radarr queue":
+        try:
+            radarr.check_health()
+        except (Transient, NeedsAttention) as err:
+            log(f"  could not ask Radarr to recheck its health: {err}")
     if from_disc:
         try:
             radarr.settle(movie_id)
@@ -652,7 +701,7 @@ def _drain(waiting: list[tuple[Path, Path]], radarr: Radarr, sab: Sab | None, ca
             history = sab.history_ids(category)
         except (Transient, NeedsAttention) as err:
             log(f"SABnzbd history unavailable, continuing without it: {err}")
-    failed = retry = remuxed = deferred = 0
+    failed = retry = remuxed = deferred = rejected = 0
     hdd_busy: list[str] = []
     for job, root in waiting:
         will_copy = writes_to_hdd(job, staging)
@@ -678,6 +727,15 @@ def _drain(waiting: list[tuple[Path, Path]], radarr: Radarr, sab: Sab | None, ca
             outcome = process(job, root, staging, radarr, sab, history, dry_run, run, free)
             log(f"  {outcome}")
         except NeedsAttention as err:
+            if isinstance(err, BadRelease) and not dry_run:
+                try:
+                    if reject_release(job, root, staging, radarr, history, err):
+                        rejected += 1
+                        continue
+                except Transient as again:  # Radarr unreachable: decide next run, mark nothing
+                    retry += 1
+                    log(f"  {err}; will retry next run, Radarr is unavailable: {again}")
+                    continue
             failed += 1
             log(f"  FAILED: {err}")
             if not dry_run:
@@ -687,7 +745,7 @@ def _drain(waiting: list[tuple[Path, Path]], radarr: Radarr, sab: Sab | None, ca
             log(f"  will retry next run: {err}")
     if deferred:
         log(f"{deferred} waiting for the next run (at most {max_remux} copies a run, none while SABnzbd post-processes)")
-    log(f"done: {failed} failed, {retry} to retry")
+    log(f"done: {failed} failed, {retry} to retry" + (f", {rejected} release(s) rejected" if rejected else ""))
     return 1 if failed or retry else 0
 
 
