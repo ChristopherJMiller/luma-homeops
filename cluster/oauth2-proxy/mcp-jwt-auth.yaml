@@ -37,7 +37,7 @@ spec:
       containers:
         - name: mcp-jwt-auth
           # Pinned by digest-bearing tag from .github/workflows/mcp-jwt-auth.yml.
-          image: ghcr.io/christopherjmiller/mcp-jwt-auth:sha-721952f@sha256:5c4b8063d77a0ae8f609a37b5bf4653ef8217253470b67b0fc45391d609bf3b7
+          image: ghcr.io/christopherjmiller/mcp-jwt-auth:sha-683a84a@sha256:2f8abfbacce6ddc3f8b5b1e9eb9c19854678001753f4546592d63328d83a08da
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
