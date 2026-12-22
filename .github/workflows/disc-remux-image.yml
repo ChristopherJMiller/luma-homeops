@@ -99,7 +99,11 @@ jobs:
         run: |
           set -eux
           short="sha-$(git rev-parse --short HEAD)"
+          # GHCR sometimes answers "unknown blob" partway through a push of
+          # this many layers (the first push, 2026-12-22); the layers it has
+          # are kept, so trying again finishes the push.
+          push() { for i in 1 2 3; do docker push "$1" && return 0; sleep $((i * 15)); done; return 1; }
           docker tag "${IMAGE}:latest" "${IMAGE}:${short}"
-          docker push "${IMAGE}:${short}"
-          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then docker push "${IMAGE}:latest"; fi
+          push "${IMAGE}:${short}"
+          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then push "${IMAGE}:latest"; fi
           docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${short}"

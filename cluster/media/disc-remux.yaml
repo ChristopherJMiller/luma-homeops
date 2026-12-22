@@ -10,12 +10,16 @@
 # mm-media is RWO, so podAffinity puts this on Plex's node, as pwhl-condensed.
 # It mounts the volume at /media, the path SABnzbd and Radarr use, so the paths
 # it hands Radarr are Radarr's own and the import is a rename, not a copy.
+# It also mounts SABnzbd's SSD scratch volume (mm-sabnzbd-incomplete, RWO, on
+# the same node) at /incomplete, SABnzbd's own path: the disc category
+# finishes there, so a disc is read from SSD and only the MKV is written to the
+# SMR HDDs, once.
 # No fsGroup on purpose: it would chown the whole 3 TB SMR volume on every
 # mount. SABnzbd's job folders are group 1000 and group-writable, and the pod
 # runs as 1000:1000.
 #
-# The image is ours (flake.nix `disc-remux-image`: ffmpeg-full for the dvdvideo
-# demuxer, libdvdread with libdvdcss, lsdvd, python3); CI publishes sha- tags
+# The image is ours (flake.nix `disc-remux-image`: headless ffmpeg with
+# libdvdnav/libdvdread for the dvdvideo demuxer, libdvdcss, lsdvd, python3); CI publishes sha- tags
 # and this pin moves by hand (CLAUDE.md sharp edge 6). The script is a
 # ConfigMap, so changing it needs no new image.
 apiVersion: batch/v1
@@ -102,6 +106,8 @@ spec:
               volumeMounts:
                 - name: media
                   mountPath: /media
+                - name: incomplete
+                  mountPath: /incomplete
                 - name: script
                   mountPath: /app
                   readOnly: true
@@ -111,6 +117,9 @@ spec:
             - name: media
               persistentVolumeClaim:
                 claimName: mm-media
+            - name: incomplete
+              persistentVolumeClaim:
+                claimName: mm-sabnzbd-incomplete
             - name: script
               configMap:
                 name: disc-remux-script

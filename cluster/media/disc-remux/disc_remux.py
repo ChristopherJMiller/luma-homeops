@@ -1,12 +1,19 @@
 """Turn DVD disc downloads into MKV files and import them into Radarr.
 
-SABnzbd's `disc` category puts finished downloads in /media/complete/disc/.
-Each run of the `disc-remux` CronJob drains that folder. For every finished
-job it finds the disc (a VIDEO_TS folder or an .iso), picks the feature (the
-longest title), and copies it into an MKV with ffmpeg's dvdvideo demuxer,
-without re-encoding. libdvdread has libdvdcss, so CSS-encrypted discs
-decrypt. The job then checks the result, imports it into the matching
-Radarr movie and deletes the disc files.
+SABnzbd's `disc` category finishes downloads in /incomplete/disc-done/, on
+the SSD scratch volume it downloads to. Each run of the `disc-remux` CronJob
+drains that folder, and /media/complete/disc/ for discs copied in by hand.
+For every finished job it finds the disc (a VIDEO_TS folder or an .iso),
+picks the feature (the longest title), and copies it into an MKV with
+ffmpeg's dvdvideo demuxer, without re-encoding. libdvdread has libdvdcss,
+so CSS-encrypted discs decrypt. The MKV is written once, to
+/media/complete/disc-remux/<job>/ on the media volume. The job then checks
+it, imports it into the matching Radarr movie (a rename, same volume) and
+deletes the disc files.
+
+The disc is read from the SSD and only the MKV is written to the SMR HDDs:
+one HDD write per disc, the same as any movie. With the disc finishing on
+the media volume, it was two writes and a full read.
 
 A job it cannot finish gets a `.disc-remux-failed` file that says why, and
 later runs skip it. Delete that file to try again. Two override files in a
@@ -37,7 +44,15 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-ROOT = Path("/media/complete/disc")
+# Where SABnzbd's disc category finishes: the SSD scratch volume it downloads
+# to, so finishing a job is a rename there, not a copy onto the HDDs.
+SSD_ROOT = Path("/incomplete/disc-done")
+# Discs copied onto the media volume by hand, and anything SABnzbd finished
+# there before the category moved to the SSD (2026-12-22).
+MEDIA_ROOT = Path("/media/complete/disc")
+ROOTS = (SSD_ROOT, MEDIA_ROOT)
+# The MKV is written here, on the media volume, so Radarr's import is a rename.
+STAGING = Path("/media/complete/disc-remux")
 FAILED_MARKER = ".disc-remux-failed"
 TMDB_OVERRIDE = ".disc-remux-tmdb"
 TITLE_OVERRIDE = ".disc-remux-title"
@@ -412,7 +427,7 @@ def title_override(job: Path) -> int | None:
 
 
 def remove_job(job: Path, root: Path) -> None:
-    """Delete a finished job's folder, and nothing outside the queue folder."""
+    """Delete a finished job's folder (or its staging folder), and nothing outside `root`."""
     if not job.exists():
         return  # Radarr or SABnzbd already removed it
     real_root = root.resolve()
@@ -427,15 +442,20 @@ def mark_failed(job: Path, reason: str) -> None:
     (job / FAILED_MARKER).write_text(json.dumps({"at": stamp, "reason": reason}, indent=2) + "\n")
 
 
-def process(job: Path, root: Path, radarr: Radarr, sab: Sab | None, history: dict[str, str],
-            dry_run: bool = False, run=subprocess.run, free=shutil.disk_usage) -> str:
-    """One job, start to finish. Returns what happened: imported, planned or remuxed."""
+def staged_output(job: Path, staging: Path) -> Path:
+    return staging / job.name / f"{job.name}.mkv"
+
+
+def process(job: Path, root: Path, staging: Path, radarr: Radarr, sab: Sab | None,
+            history: dict[str, str], dry_run: bool = False, run=subprocess.run,
+            free=shutil.disk_usage) -> str:
+    """One job, start to finish. Returns what happened: imported or planned."""
     nzo_id = history.get(os.path.normpath(str(job)))
     movie_id, how = radarr.movie_id(job, nzo_id)
     log(f"  movie {movie_id} ({how})")
-    output = job / f"{job.name}.mkv"
+    output = staged_output(job, staging)
     videos = find_videos(job)
-    if output in videos:
+    if output.exists():
         video = output  # copied on an earlier run that stopped before the import
         log("  resuming the import of an earlier copy")
     elif (sources := find_sources(job)):
@@ -446,15 +466,22 @@ def process(job: Path, root: Path, radarr: Radarr, sab: Sab | None, history: dic
             f"{choice.title.number} of {len(candidates[choice.source])}, {choice.title.seconds / 60:.1f} min")
         if dry_run:
             return "planned"
+        output.parent.mkdir(parents=True, exist_ok=True)
         video = remux(choice, output, run, free)
     elif len(videos) == 1:
-        video = videos[0]  # not a disc after all: import the file as it is
-        log(f"  no disc, one video: {video.name}")
+        # Not a disc after all: import the file as it is. Radarr cannot see the
+        # SSD, so it moves to the staging folder first (a copy from the SSD).
+        log(f"  no disc, one video: {videos[0].name}")
+        if dry_run:
+            return "planned"
+        output.parent.mkdir(parents=True, exist_ok=True)
+        video = Path(shutil.move(str(videos[0]), str(output.parent / videos[0].name)))
     else:
         raise NeedsAttention(f"no VIDEO_TS or .iso, and {len(videos)} video files")
     if dry_run:
         return "planned"
     radarr.import_file(movie_id, video, nzo_id)
+    remove_job(output.parent, staging)
     remove_job(job, root)
     if sab and nzo_id:
         try:
@@ -464,15 +491,17 @@ def process(job: Path, root: Path, radarr: Radarr, sab: Sab | None, history: dic
     return "imported"
 
 
-def drain(root: Path, radarr: Radarr, sab: Sab | None, category: str, max_remux: int,
-          dry_run: bool = False, run=subprocess.run, free=shutil.disk_usage) -> int:
-    jobs = job_dirs(root)
-    waiting = [j for j in jobs if not (j / FAILED_MARKER).exists()]
-    for job in jobs:
+def drain(roots: list[Path], radarr: Radarr, sab: Sab | None, category: str, max_remux: int,
+          dry_run: bool = False, run=subprocess.run, free=shutil.disk_usage,
+          staging: Path = STAGING) -> int:
+    found = [(job, root) for root in roots for job in job_dirs(root)]
+    found.sort(key=lambda jr: (jr[0].stat().st_mtime, jr[0].name))
+    waiting = [(j, r) for j, r in found if not (j / FAILED_MARKER).exists()]
+    for job, _ in found:
         if (job / FAILED_MARKER).exists():
-            log(f"needs attention: {job.name} (see {FAILED_MARKER})")
+            log(f"needs attention: {job} (see {FAILED_MARKER})")
     if not waiting:
-        log(f"nothing to do in {root}")
+        log(f"nothing to do in {', '.join(map(str, roots))}")
         return 0
     history: dict[str, str] = {}
     if sab:
@@ -481,14 +510,14 @@ def drain(root: Path, radarr: Radarr, sab: Sab | None, category: str, max_remux:
         except (Transient, NeedsAttention) as err:
             log(f"SABnzbd history unavailable, continuing without it: {err}")
     failed = retry = remuxed = 0
-    for job in waiting:
+    for job, root in waiting:
         if remuxed >= max_remux:
             log(f"stopping after {max_remux} copies; the next run continues")
             break
-        log(f"job: {job.name}")
-        will_copy = not (job / f"{job.name}.mkv").exists() and bool(find_sources(job))
+        log(f"job: {job}")
+        will_copy = not staged_output(job, staging).exists() and bool(find_sources(job))
         try:
-            outcome = process(job, root, radarr, sab, history, dry_run, run, free)
+            outcome = process(job, root, staging, radarr, sab, history, dry_run, run, free)
             log(f"  {outcome}")
             remuxed += will_copy and outcome != "planned"
         except NeedsAttention as err:
@@ -507,7 +536,10 @@ def main(argv: list[str] | None = None, environ=os.environ) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command")
     run_p = sub.add_parser("run", help="drain the queue folder (the CronJob's command)")
-    run_p.add_argument("--root", type=Path, default=ROOT)
+    run_p.add_argument("--root", type=Path, action="append", dest="roots",
+                       help=f"a folder to drain; repeat for more (default: {', '.join(map(str, ROOTS))})")
+    run_p.add_argument("--staging", type=Path, default=STAGING,
+                       help="where MKVs are written, on Radarr's volume")
     run_p.add_argument("--dry-run", action="store_true", help="report the plan; copy, import and delete nothing")
     run_p.add_argument("--max", type=int, default=int(environ.get("DISC_MAX_PER_RUN", "2")),
                        help="copies per run, which bounds each run's writes to the SMR disks")
@@ -518,6 +550,7 @@ def main(argv: list[str] | None = None, environ=os.environ) -> int:
     remux_p.add_argument("out", type=Path)
     remux_p.add_argument("--title", type=int)
     args = parser.parse_args(argv)
+    os.umask(0o002)  # group-writable, like SABnzbd and Radarr (gid 1000), so either can tidy up
 
     try:
         if args.command == "probe":
@@ -536,9 +569,10 @@ def main(argv: list[str] | None = None, environ=os.environ) -> int:
 
     radarr = Radarr(environ["RADARR_URL"], environ["RADARR_API_KEY"])
     sab = Sab(environ["SAB_URL"], environ["SAB_API_KEY"]) if environ.get("SAB_API_KEY") else None
-    root = getattr(args, "root", ROOT)
-    return drain(root, radarr, sab, environ.get("SAB_CATEGORY", "disc"),
-                 getattr(args, "max", 2), getattr(args, "dry_run", False))
+    roots = getattr(args, "roots", None) or list(ROOTS)
+    return drain(roots, radarr, sab, environ.get("SAB_CATEGORY", "disc"),
+                 getattr(args, "max", 2), getattr(args, "dry_run", False),
+                 staging=getattr(args, "staging", STAGING))
 
 
 if __name__ == "__main__":

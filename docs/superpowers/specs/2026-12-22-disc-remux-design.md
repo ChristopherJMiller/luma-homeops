@@ -23,15 +23,16 @@ yt-dlp wasn't needed: the originals were on usenet all along.
 ## Flow
 
 ```
-grab (by hand) ──▶ SABnzbd category `disc` ──▶ /media/complete/disc/<job>/
+grab (by hand) ──▶ SABnzbd category `disc` ──▶ /incomplete/disc-done/<job>/   (SSD scratch)
                                                         │
-             disc-remux CronJob, every 15 min, drains ◀─┘
+             disc-remux CronJob, every 15 min, drains ◀─┘   (and /media/complete/disc/)
                1. find the disc: each VIDEO_TS folder's parent, each .iso
                2. pick the feature: the longest title (lsdvd -Oy)
-               3. ffmpeg -f dvdvideo -title N … -c copy → <job>.mkv(.part)
+               3. ffmpeg -f dvdvideo -title N … -c copy
+                    → /media/complete/disc-remux/<job>/<job>.mkv(.part)   (HDD, written once)
                4. check it: duration ≥ 90% of the title; the first 120 s decode
-               5. Radarr ManualImport (move) into the matched movie; confirm hasFile
-               6. delete the job folder and its SABnzbd history entry
+               5. Radarr ManualImport (move, a rename) into the matched movie; confirm hasFile
+               6. delete the job and staging folders and the SABnzbd history entry
 ```
 
 The **queue is the folder.** SABnzbd unpacks into `_UNPACK_<name>` and renames
@@ -90,9 +91,17 @@ release ever shows up, Radarr upgrades it.
 service that's down (Radarr, SABnzbd) or a full disk is not the job's fault: no
 marker, retry next run.
 
-**SMR.** At most 2 copies per run (`DISC_MAX_PER_RUN`), one at a time. The
-copy is written next to the disc on the same volume, and Radarr's move is a
-rename. Free space must exceed the disc's size plus 2 GiB.
+**SMR.** At most 2 copies per run (`DISC_MAX_PER_RUN`), one at a time.
+SABnzbd downloads into its SSD scratch volume (`mm-sabnzbd-incomplete`), and
+the `disc` category finishes there too (`dir = /incomplete/disc-done`), so
+completing a job is a rename on the SSD. The job mounts that volume at
+SABnzbd's own path, reads the disc from it, and writes the MKV once to
+`/media/complete/disc-remux/<job>/` on `mm-media`. Radarr's move from there is a
+rename. A disc costs one HDD write, the same as any movie. The first version
+finished discs on `mm-media` (2026-12-22): the disc was written to the HDDs,
+read back and written again as the MKV, two writes and a full read on SMR.
+Free space on `mm-media` must exceed the disc's size plus 2 GiB. If the
+import fails, the MKV stays staged and the retry reuses it.
 
 **SABnzbd: `iso` comes off `unwanted_extensions`.** That list (SABnzbd's stock
 one, `action_on_unwanted_extensions = 2`, abort) is global. With `iso` on it,

@@ -1,7 +1,8 @@
 """Tests for cluster/media/disc-remux/disc_remux.py and its CronJob.
 
-The script drains SABnzbd's `disc` category: DVD downloads become MKVs of
-their feature and are imported into Radarr
+The script drains SABnzbd's `disc` category: DVD downloads, finished on the
+SSD scratch volume, become MKVs of their feature written once to the media
+volume, and are imported into Radarr
 (docs/superpowers/specs/2026-12-22-disc-remux-design.md).
 
 The integration tests at the bottom author a real (unencrypted) DVD with
@@ -363,23 +364,61 @@ class SabSim:
         return {("GET", "/api"): api}
 
 
+def drain(root, *args, **kw):
+    """m.drain over one queue folder, staging MKVs in a sibling 'media volume' folder."""
+    return m.drain([root], *args, staging=root.parent / "staging", **kw)
+
+
 def test_drain_imports_a_disc_and_cleans_up(tmp_path):
     root = tmp_path / "disc"
     job = disc_job(root)
     sim, sab_sim = RadarrSim([MOZART]), SabSim([{"storage": str(job), "nzo_id": "SABnzbd_nzo_abc"}])
     sab = m.Sab("http://sab", "s", opener=FakeHttp(sab_sim.routes()))
-    rc = m.drain(root, radarr_for(sim), sab, "disc", max_remux=2, run=FakeRun(), free=roomy)
+    rc = drain(root, radarr_for(sim), sab, "disc", max_remux=2, run=FakeRun(), free=roomy)
     assert rc == 0
-    assert sim.movies[134]["hasFile"] and sim.imports[0]["path"] == str(job / f"{job.name}.mkv")
-    assert not job.exists() and sab_sim.deleted == ["SABnzbd_nzo_abc"]
+    # the MKV is written to the staging folder on Radarr's volume, not next to the disc
+    assert sim.movies[134]["hasFile"] and sim.imports[0]["path"] == str(tmp_path / "staging" / job.name / f"{job.name}.mkv")
+    assert not job.exists() and not (tmp_path / "staging" / job.name).exists()
+    assert sab_sim.deleted == ["SABnzbd_nzo_abc"]
+
+
+def test_drain_takes_both_queue_folders_oldest_first(tmp_path):
+    ssd, media = tmp_path / "ssd" / "disc-done", tmp_path / "media" / "disc"
+    movies = [dict(MOZART, id=i, tmdbId=1000 + i) for i in range(2)]
+    old, new = disc_job(media, "Old {tmdb-1000}"), disc_job(ssd, "New {tmdb-1001}")
+    os.utime(old, (1, 1))
+    sim = RadarrSim(movies)
+    assert m.drain([ssd, media], radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy,
+                   staging=tmp_path / "media" / "staging") == 0
+    assert not old.exists() and new.exists()  # one copy per run here, the oldest first
+    assert m.drain([ssd, media], radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy,
+                   staging=tmp_path / "media" / "staging") == 0
+    assert not new.exists() and [i["movieId"] for i in sim.imports] == [0, 1]
+
+
+def test_a_failed_import_keeps_the_copy_and_the_retry_reuses_it(tmp_path):
+    root = tmp_path / "disc"
+    job = disc_job(root)
+    sim = RadarrSim([MOZART])
+    broken = sim.routes()
+    broken[("GET", "/api/v3/manualimport")] = lambda p, b: []  # Radarr refuses the file
+    assert drain(root, m.Radarr("http://radarr", "k", opener=FakeHttp(broken)), None, "disc", 2,
+                 run=FakeRun(), free=roomy) == 1
+    staged = tmp_path / "staging" / job.name / f"{job.name}.mkv"
+    assert staged.exists() and (job / m.FAILED_MARKER).exists()
+    (job / m.FAILED_MARKER).unlink()  # the person's "try again"
+    run = FakeRun()
+    assert drain(root, radarr_for(sim), None, "disc", 2, run=run, free=roomy) == 0
+    assert not any(c[0] == "ffmpeg" for c in run.calls)  # no second copy onto the HDDs
+    assert sim.movies[134]["hasFile"] and not job.exists() and not staged.parent.exists()
 
 
 def test_drain_dry_run_changes_nothing(tmp_path):
     root = tmp_path / "disc"
     job = disc_job(root)
     run = FakeRun()
-    assert m.drain(root, radarr_for(RadarrSim([MOZART])), None, "disc", 2, dry_run=True, run=run, free=roomy) == 0
-    assert job.exists() and not (job / m.FAILED_MARKER).exists()
+    assert drain(root, radarr_for(RadarrSim([MOZART])), None, "disc", 2, dry_run=True, run=run, free=roomy) == 0
+    assert job.exists() and not (job / m.FAILED_MARKER).exists() and not (tmp_path / "staging").exists()
     assert not any(c[0] == "ffmpeg" for c in run.calls)
 
 
@@ -387,13 +426,13 @@ def test_drain_marks_a_failure_once_and_skips_it_afterwards(tmp_path):
     root = tmp_path / "disc"
     job = disc_job(root, "Mystery.Disc.DVD5")  # no TMDB id and no tracked download
     radarr = radarr_for(RadarrSim([MOZART]))
-    assert m.drain(root, radarr, None, "disc", 2, run=FakeRun(), free=roomy) == 1
+    assert drain(root, radarr, None, "disc", 2, run=FakeRun(), free=roomy) == 1
     reason = json.loads((job / m.FAILED_MARKER).read_text())["reason"]
     assert "cannot tell which movie" in reason
-    assert m.drain(root, radarr, None, "disc", 2, run=FakeRun(), free=roomy) == 0  # marked: skipped, no new alert
+    assert drain(root, radarr, None, "disc", 2, run=FakeRun(), free=roomy) == 0  # marked: skipped, no new alert
     (job / m.FAILED_MARKER).unlink()
     (job / m.TMDB_OVERRIDE).write_text("46843")
-    assert m.drain(root, radarr, None, "disc", 2, run=FakeRun(), free=roomy) == 0 and not job.exists()
+    assert drain(root, radarr, None, "disc", 2, run=FakeRun(), free=roomy) == 0 and not job.exists()
 
 
 def test_drain_stops_after_max_copies(tmp_path):
@@ -401,7 +440,7 @@ def test_drain_stops_after_max_copies(tmp_path):
     movies = [dict(MOZART, id=i, tmdbId=1000 + i) for i in range(3)]
     jobs = [disc_job(root, f"Disc{i} {{tmdb-{1000 + i}}}") for i in range(3)]
     os.utime(jobs[0], (1, 1))  # oldest first
-    assert m.drain(root, radarr_for(RadarrSim(movies)), None, "disc", max_remux=2, run=FakeRun(), free=roomy) == 0
+    assert drain(root, radarr_for(RadarrSim(movies)), None, "disc", max_remux=2, run=FakeRun(), free=roomy) == 0
     assert [j.exists() for j in jobs] == [False, False, True]
 
 
@@ -409,7 +448,7 @@ def test_drain_retries_when_radarr_is_down(tmp_path):
     root = tmp_path / "disc"
     job = disc_job(root)
     down = m.Radarr("http://radarr", "k", opener=FakeHttp({("GET", "/api/v3/movie"): urllib.error.URLError("refused")}))
-    assert m.drain(root, down, None, "disc", 2, run=FakeRun(), free=roomy) == 1
+    assert drain(root, down, None, "disc", 2, run=FakeRun(), free=roomy) == 1
     assert not (job / m.FAILED_MARKER).exists()  # not the job's fault
 
 
@@ -419,8 +458,10 @@ def test_drain_imports_a_plain_video_that_landed_in_the_category(tmp_path):
     job.mkdir(parents=True)
     (job / "baby.mozart.mkv").write_bytes(b"mkv")
     sim = RadarrSim([MOZART])
-    assert m.drain(root, radarr_for(sim), None, "disc", 2, run=FakeRun(), free=roomy) == 0
-    assert sim.imports[0]["path"].endswith("baby.mozart.mkv") and not job.exists()
+    assert drain(root, radarr_for(sim), None, "disc", 2, run=FakeRun(), free=roomy) == 0
+    # moved to the staging folder first: Radarr cannot see the SSD
+    assert sim.imports[0]["path"] == str(tmp_path / "staging" / job.name / "baby.mozart.mkv")
+    assert not job.exists() and not (tmp_path / "staging" / job.name).exists()
 
 
 # --- Manifests and SABnzbd ---------------------------------------------------
@@ -453,8 +494,11 @@ def test_cronjob_shape():
     assert term["labelSelector"]["matchLabels"] == {"app.kubernetes.io/name": "mm-plex"}
     mounts = {v["name"]: v["mountPath"] for v in c["volumeMounts"]}
     assert mounts["media"] == "/media"  # Radarr's and SABnzbd's path, so imports are renames
-    claims = {v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"] if "persistentVolumeClaim" in v}
-    assert claims == {"mm-media"}
+    assert m.STAGING.is_relative_to("/media")  # the MKV is written where Radarr can rename it
+    # SABnzbd's SSD scratch, at SABnzbd's own path, so its history paths are ours
+    assert mounts["incomplete"] == "/incomplete" and m.SSD_ROOT.is_relative_to("/incomplete")
+    claims = {v["name"]: v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"] if "persistentVolumeClaim" in v}
+    assert claims == {"media": "mm-media", "incomplete": "mm-sabnzbd-incomplete"}
     env = {e["name"]: e for e in c["env"]}
     assert env["RADARR_API_KEY"]["valueFrom"]["secretKeyRef"] == {"name": "api-keys", "key": "radarr"}
     assert env["SAB_API_KEY"]["valueFrom"]["secretKeyRef"] == {"name": "api-keys", "key": "sabnzbd"}
@@ -480,18 +524,31 @@ def test_sabnzbd_has_the_disc_category_and_keeps_isos():
     block = re.search(r"\[\[disc\]\]\n(?P<body>(?:\s+\w+ = .*\n)+)", text)
     assert block, "no [[disc]] category in the SABnzbd ini"
     body = dict(re.findall(r"(\w+) = (.*)", block["body"]))
-    assert body["name"] == "disc" and body["dir"] == "disc"
+    assert body["name"] == "disc"
+    # The category's folder must be one the job drains (an absolute dir, or
+    # one under complete_dir), and if it is on the SSD scratch it must be the
+    # volume SABnzbd downloads to, so finishing a job is a rename.
+    misc = dict(re.findall(r"^\s+(download_dir|complete_dir) = (.*)$", text, re.M))
+    folder = Path(body["dir"]) if body["dir"].startswith("/") else Path(misc["complete_dir"]) / body["dir"]
+    assert folder in m.ROOTS, f"SABnzbd finishes discs in {folder}, which disc-remux does not drain"
+    if folder == m.SSD_ROOT:
+        assert Path(misc["download_dir"]) == Path("/incomplete")
     unwanted = re.search(r"unwanted_extensions = (.*)", text)[1]
     assert "iso" not in [e.strip() for e in unwanted.split(",")]  # an .iso is the disc itself
     assert "exe" in [e.strip() for e in unwanted.split(",")]  # the rest of the list stays
 
 
 def test_sabnzbd_ini_survives_the_charts_shell_echo():
-    # The chart's init-ini writes this ini inside a single-quoted `sh -c "echo '...'"`.
-    # One apostrophe (a comment saying "SABnzbd's") ends the string, and the
-    # rest is parsed as shell: init-ini crash-looped and SABnzbd was down
-    # (2026-12-22). No apostrophes, anywhere in the ini.
-    values = yaml.safe_load(VALUES.read_text())["spec"]["source"]["helm"]["valuesObject"]
+    # Before mega-media 0.14.1 the chart's init-ini wrote this ini inside a
+    # single-quoted `sh -c "echo '...'"`. One apostrophe (a comment saying
+    # "SABnzbd's") ended the string, the rest was parsed as shell, init-ini
+    # crash-looped and SABnzbd was down (2026-12-22). 0.14.1 copies the ini
+    # from a ConfigMap instead, so this only binds older charts.
+    app = yaml.safe_load(VALUES.read_text())
+    version = tuple(int(x) for x in app["spec"]["source"]["targetRevision"].split("."))
+    if version >= (0, 14, 1):
+        return
+    values = app["spec"]["source"]["helm"]["valuesObject"]
     lines = [n for n, line in enumerate(values["sabnzbd"]["ini"].splitlines(), 1) if "'" in line]
     assert not lines, f"apostrophes on ini lines {lines}"
 
@@ -559,5 +616,5 @@ def test_real_drain_end_to_end(dvd, tmp_path):
     job.mkdir(parents=True)
     shutil.copytree(dvd / "dvd" / "VIDEO_TS", job / "VIDEO_TS")
     sim = RadarrSim([MOZART])
-    assert m.drain(root, radarr_for(sim), None, "disc", 2) == 0
-    assert sim.movies[134]["hasFile"] and not job.exists()
+    assert drain(root, radarr_for(sim), None, "disc", 2) == 0
+    assert sim.movies[134]["hasFile"] and not job.exists() and not (tmp_path / "staging" / job.name).exists()

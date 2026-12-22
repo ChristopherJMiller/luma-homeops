@@ -176,14 +176,19 @@ For films that only exist on usenet as DVD discs (VIDEO_TS folders or .iso),
 such as the Baby Einstein DVDs. Radarr can't find or import these, so they're
 grabbed by hand into SABnzbd's **`disc`** category. The `disc-remux` CronJob
 (`cluster/media/disc-remux.yaml`, every 15 min) then drains
-`/media/complete/disc/`:
+`/incomplete/disc-done/`, where SABnzbd finishes the category on its SSD
+scratch volume, and `/media/complete/disc/`, for a disc copied in by hand:
 
 1. It picks each disc's feature, the longest title.
 2. It copies that title into an MKV without re-encoding, decrypting CSS with
-   libdvdcss.
+   libdvdcss. The MKV goes to `/media/complete/disc-remux/<job>/`.
 3. It checks the copy decodes.
-4. It imports the MKV into the movie in Radarr as `DVD` quality.
-5. It deletes the disc files.
+4. It imports the MKV into the movie in Radarr as `DVD` quality. The MKV is
+   already on Radarr's volume, so the import is a rename.
+5. It deletes the disc files and the staging folder.
+
+The disc is read from the SSD, and only the MKV is written to the SMR HDDs,
+once. That's the same as any other movie.
 
 Design: `docs/superpowers/specs/2026-12-22-disc-remux-design.md`.
 
@@ -209,7 +214,7 @@ List what's waiting:
 
 ```sh
 kubectl -n media exec deploy/mm-sabnzbd -c sabnzbd -- sh -c \
-  'for f in /media/complete/disc/*/.disc-remux-failed; do echo "$f"; cat "$f"; done'
+  'for f in /incomplete/disc-done/*/.disc-remux-failed /media/complete/disc/*/.disc-remux-failed; do [ -e "$f" ] && { echo "$f"; cat "$f"; }; done'
 ```
 
 Fix the cause, delete the marker, and the next run retries. The usual fixes:
@@ -221,11 +226,14 @@ Fix the cause, delete the marker, and the next run retries. The usual fixes:
   choosing, run a copy of the CronJob with the `probe` command:
   ```sh
   kubectl -n media create job --from=cronjob/disc-remux disc-probe --dry-run=client -o yaml \
-    | yq '.spec.template.spec.containers[0].command = ["python3", "/app/disc_remux.py", "probe", "/media/complete/disc/<job>/<disc>"]' \
+    | yq '.spec.template.spec.containers[0].command = ["python3", "/app/disc_remux.py", "probe", "/incomplete/disc-done/<job>/<disc>"]' \
     | kubectl apply -f - && kubectl -n media logs -f job/disc-probe
   ```
 - **"does not decode cleanly":** the disc didn't decrypt, or the download is
   damaged. Grab another post.
+- **The copy worked but the import failed:** the MKV stays in
+  `/media/complete/disc-remux/<job>/`, and the retry imports it without copying
+  the disc again.
 
 **Run it now / see the plan:**
 ```sh
@@ -237,6 +245,9 @@ kubectl -n media create job --from=cronjob/disc-remux disc-plan --dry-run=client
 
 **Limits.** Each run makes at most 2 copies (`DISC_MAX_PER_RUN`), one at a
 time. That bounds the SMR writes, and the next run continues the queue.
+Finished discs wait on the 64 GiB SSD scratch volume, which they share with
+downloads in progress. SABnzbd's `download_free = 8G` pauses the queue before
+the volume fills.
 Blu-ray discs aren't handled (no VIDEO_TS or .iso, so the job stops for a
 person).
 
