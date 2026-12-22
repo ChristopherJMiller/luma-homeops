@@ -3,7 +3,7 @@
 # Two stages so the shipped image carries no toolchain and no shell: this sits in
 # the request path for family data, so its attack surface should be one static
 # binary and nothing else.
-FROM golang:1.25-alpine AS build
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 WORKDIR /src
 # Dependencies first, so edits to main.go do not refetch them.
 COPY go.mod go.sum ./
