@@ -1,0 +1,16 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: luma-system
+  labels:
+    # Luma's own pods clear `restricted`; the operator's Spilo pods do not set
+    # the restricted fields, so `baseline` is enforced (as for acid-gramps)
+    # and `restricted` only warns and audits (deploy plan H1).
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+  annotations:
+    # Never pruned or deleted by Argo: no app here has a resources finalizer,
+    # and Luma's data must survive a rollback (deploy plan H12).
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false

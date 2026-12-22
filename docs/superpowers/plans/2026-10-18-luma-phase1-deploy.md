@@ -267,7 +267,7 @@ There is no `luma-vault` Secret in phase 1. The connections vault key arrives wi
 
   Also the Argo app `luma`. Later tasks only add files to `cluster/luma/`.
 
-- [ ] **Step 1 (S1, P3 b/d, P6): read the current state.**
+- [x] **Step 1 (S1, P3 b/d, P6): read the current state.**
   - `kubectl get ns luma-system luma-0b-canary luma-sandbox-0b-canary`: all NotFound.
   - `kubectl -n argo-cd get applications.argoproj.io -o wide`: the P7 baseline.
   - **P3(b), the live fluent-bit config (D5)**, fixed-string counts on `data["fluent-bit.conf"]` only (the object's `last-applied-configuration` annotation repeats it):
@@ -279,11 +279,11 @@ There is no `luma-vault` Secret in phase 1. The connections vault key arrives wi
     ```
     Expected: `1`, `1`, `0`. The last is the superseded broad exclusion, which would drop `luma-system`. Then `nix shell nixpkgs#yq-go -c scripts/test-fluent-bit-exclusion.sh`: PASS. These are 0b Task 2's outputs.
   - The metadata-only log check needs a chat turn, so it runs in Task 8 Step 6 (D6).
-- [ ] **Step 2: Write the namespace and the app.**
+- [x] **Step 2: Write the namespace and the app.**
   - `namespace.yaml`: `luma-system`, labelled `pod-security.kubernetes.io/enforce: baseline`, `warn: restricted` and `audit: restricted`, and **annotated `argocd.argoproj.io/sync-options: Prune=false,Delete=false`** (H12).
   - `cluster/applications/luma.yaml`: `mcp-gateway.yaml`'s shape, with path `cluster/luma`, destination `luma-system`, and `syncOptions: [CreateNamespace=true, PrunePropagationPolicy=foreground, PruneLast=true]`.
   - `kustomization.yaml` gets the comment "No `namespace:` transformer on purpose: prometheusrule.yaml lands in `prometheus`".
-- [ ] **Step 3: The two key files already exist (D2); don't write them.** Check metadata only: `ls -l cluster/luma/*.secret.yaml` lists `anthropic`, `anthropic-admin`, `logical-backup-s3` and `registry`, each mode `-rw-------`. **Only if a file is absent**, write that one with placeholders (no secret passes through the agent); `noclobber` makes the shell refuse to overwrite an existing file:
+- [x] **Step 3: The two key files already exist (D2); don't write them.** Check metadata only: `ls -l cluster/luma/*.secret.yaml` lists `anthropic`, `anthropic-admin`, `logical-backup-s3` and `registry`, each mode `-rw-------`. **Only if a file is absent**, write that one with placeholders (no secret passes through the agent); `noclobber` makes the shell refuse to overwrite an existing file:
   ```bash
   umask 077; set -o noclobber
   cat > cluster/luma/anthropic.secret.yaml <<'EOF'
@@ -319,7 +319,7 @@ There is no `luma-vault` Secret in phase 1. The connections vault key arrives wi
   - three lines with `len` > 40 and `shape_ok=true`. That shape rejects whitespace, a pasted newline or quote, and a key of the wrong kind.
 
   While Chris is still at the keyboard, also run Task 4 Step 1's length check and Task 5 Step 3's registry checks. Anything else means Chris re-checks his paste. No value is printed.
-- [ ] **Step 6: Generate the internal tokens, in one shell.**
+- [x] **Step 6: Generate the internal tokens, in one shell.**
   ```bash
   bash -c 'set -euo pipefail
   rnd() { head -c32 /dev/urandom | od -An -tx1 | tr -d " \n"; }
@@ -338,7 +338,7 @@ There is no `luma-vault` Secret in phase 1. The connections vault key arrives wi
   - `cluster/luma/{anthropic,anthropic-admin,internal}.yaml` exist with `kind: SealedSecret`.
   - Then `git add` each pair, and check `git show :cluster/luma/anthropic.secret.yaml | head -c 10 | od -c` (and the other two). Each must show `\0GITCRYPT`.
   - No intermediate key file exists in this flow. If Chris staged a key anywhere else, he runs `shred -u` on it.
-- [ ] **Step 8: Gate on pre-commit.** Run `nix develop --command pre-commit run --files cluster/luma/* cluster/applications/*`. Expected: PASS, including `kustomize-build`.
+- [x] **Step 8: Gate on pre-commit.** Run `nix develop --command pre-commit run --files cluster/luma/* cluster/applications/*`. Expected: PASS, including `kustomize-build`.
 - [ ] **Step 9: Commit and push to main.**
   ```bash
   git add cluster/luma/kustomization.yaml cluster/luma/namespace.yaml cluster/luma/anthropic.secret.yaml cluster/luma/anthropic.yaml \
@@ -347,6 +347,16 @@ There is no `luma-vault` Secret in phase 1. The connections vault key arrives wi
   git commit -m "luma: luma-system namespace, gateway key, admin key and internal-token SealedSecrets"
   git push
   ```
+- **Partial run, 2026-12-22 (Chris chose to seal two files first, so the live spike can run before the other three keys are pasted):**
+  - **Step 1** (read with `KUBECONFIG=/tmp/galaxy-kubeconfig`):
+    - all three namespaces were NotFound;
+    - the P7 baseline is 63 Applications, all Synced; all Healthy except `rook` and `rook-cluster` (Degraded, unrelated to Luma);
+    - the fluent-bit counts were `1`, `1`, `0`, and `test-fluent-bit-exclusion.sh` passed.
+  - **Step 5's Anthropic regex is stale.** The gateway key is not a legacy `sk-ant-api03-` key, so `^sk-ant-api[0-9]+-` reports `shape_ok=false`. The check is `luma-paste-keys.sh`'s: `^sk-ant-[a-z]+[0-9]*-[A-Za-z0-9_-]+$`, and no value may start with `sk-ant-(admin|oat|ort)`. Both slots passed it (len 106, equal under D21).
+  - **Step 6 was already done.** Both tokens are 64 hex characters and differ, so they were not regenerated.
+  - **Step 7 sealed `anthropic` and `internal` only**, with `sign.sh`'s guards over those two paths: `sign.sh` itself would also seal the three placeholder files. Pre-commit ran on the staged paths only, so its formatters never touched the untracked placeholder files.
+    - yamlfmt added the leading `---` to both key files. Their parsed contents equal the staged ones (compared by hash), and the SealedSecrets were unchanged.
+  - **The kustomization lists `namespace.yaml`, `anthropic.yaml` and `internal.yaml`.** `anthropic-admin` follows with the other two keys: Steps 4, 5 and 7 for it, Task 4's B2 key and Task 5's registry run when Chris pastes them.
 - [ ] **Step 10: Verify** with `Monitor` until done.
   - `kubectl -n argo-cd get app luma` reaches Synced/Healthy.
   - Then `kubectl -n luma-system get secret luma-anthropic luma-anthropic-admin luma-internal -o json | jq -r '.items[] | .metadata.name + ": " + (.data | keys | join(","))'`. Expected: the key names in the table. **Never `.data` values.**

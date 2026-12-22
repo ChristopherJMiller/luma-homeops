@@ -1,0 +1,9 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# No `namespace:` transformer on purpose: prometheusrule.yaml lands in
+# `prometheus`. Every namespaced object here names its own namespace.
+resources:
+  - namespace.yaml
+  - anthropic.yaml
+  - internal.yaml

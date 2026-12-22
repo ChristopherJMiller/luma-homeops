@@ -16,6 +16,7 @@ resources:
   - grafana-config.yaml
   - gramps.yaml
   - mcp-gateway.yaml
+  - luma.yaml
   - galaxy-site.yaml
   - immich.yaml
   - immich-release.yaml

@@ -1,0 +1,25 @@
+---
+# Luma: the family's agent platform (Core, conductor, gateway, smokescreen).
+# Plan: docs/superpowers/plans/2026-10-18-luma-phase1-deploy.md.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: luma
+  namespace: argo-cd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ChristopherJMiller/luma-homeops.git
+    path: cluster/luma
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: luma-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: true
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
