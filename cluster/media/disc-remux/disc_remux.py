@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import fcntl
 import json
 import os
 import re
@@ -54,6 +55,10 @@ ROOTS = (SSD_ROOT, MEDIA_ROOT)
 # The MKV is written here, on the media volume, so Radarr's import is a rename.
 STAGING = Path("/media/complete/disc-remux")
 FAILED_MARKER = ".disc-remux-failed"
+# Held while a run drains, next to the staging folder on the shared volume. The
+# CronJob's Forbid does not cover a Job made with `kubectl create job --from`,
+# and two runs at once would copy the same disc.
+LOCK_NAME = ".disc-remux.lock"
 TMDB_OVERRIDE = ".disc-remux-tmdb"
 TITLE_OVERRIDE = ".disc-remux-title"
 VIDEO_EXTENSIONS = {".mkv", ".mp4", ".m4v", ".avi"}
@@ -370,19 +375,26 @@ class Radarr(Api):
                 return definition["quality"]
         raise NeedsAttention("Radarr has no DVD quality")
 
-    def import_file(self, movie_id: int, video: Path, download_id: str | None, sleep=time.sleep) -> None:
+    def import_file(self, movie_id: int, video: Path, download_id: str | None, from_disc: bool = False,
+                    sleep=time.sleep) -> None:
         """Move one file into the movie through Radarr's manual import, and confirm it landed."""
         if not video.exists() and self.request(f"/api/v3/movie/{movie_id}").get("hasFile"):
             return  # Radarr imported it on its own (a download Radarr grabbed and tracks)
+        # Folder only. Given a movieId, Radarr ignores the folder and scans the
+        # movie's library folder instead, which a movie with no file yet does
+        # not have: HTTP 500, DirectoryNotFoundException (2026-12-22). The movie
+        # is named in the import command below.
         candidates = self.request(
-            "/api/v3/manualimport",
-            {"folder": str(video.parent), "movieId": movie_id, "filterExistingFiles": "false"},
+            "/api/v3/manualimport", {"folder": str(video.parent), "filterExistingFiles": "false"},
         ) or []
         item = next((c for c in candidates if os.path.normpath(c.get("path", "")) == os.path.normpath(str(video))), None)
         if item is None:
             raise NeedsAttention(f"Radarr does not see {video.name} as importable")
         quality = item.get("quality") or {"revision": {"version": 1, "real": 0, "isRepack": False}}
-        if (quality.get("quality") or {}).get("name") in (None, "Unknown", "DVD-R", "BR-DISK"):
+        # A copy of a DVD is DVD, whatever Radarr guesses from the file: it
+        # called the first one WEBDL-720p (2026-12-22). A plain video keeps the
+        # guess unless Radarr has none.
+        if from_disc or (quality.get("quality") or {}).get("name") in (None, "Unknown", "DVD-R", "BR-DISK"):
             quality = {**quality, "quality": self.dvd_quality()}
         languages = item.get("languages") or []
         if not languages or all(lang.get("name") == "Unknown" for lang in languages):
@@ -515,7 +527,7 @@ def process(job: Path, root: Path, staging: Path, radarr: Radarr, sab: Sab | Non
         raise NeedsAttention(f"no VIDEO_TS or .iso, and {len(videos)} video files")
     if dry_run:
         return "planned"
-    radarr.import_file(movie_id, video, nzo_id)
+    radarr.import_file(movie_id, video, nzo_id, from_disc=video.name == output.name)
     remove_job(output.parent, staging)
     remove_job(job, root)
     if sab and nzo_id:
@@ -542,6 +554,19 @@ def drain(roots: list[Path], radarr: Radarr, sab: Sab | None, category: str, max
     if not waiting:
         log(f"nothing to do in {', '.join(map(str, roots))}")
         return 0
+    if dry_run:
+        return _drain(waiting, radarr, sab, category, max_remux, dry_run, run, free, staging)
+    with open(staging.parent / LOCK_NAME, "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log("another run is draining; leaving the queue to it")
+            return 0
+        return _drain(waiting, radarr, sab, category, max_remux, dry_run, run, free, staging)
+
+
+def _drain(waiting: list[tuple[Path, Path]], radarr: Radarr, sab: Sab | None, category: str,
+           max_remux: int, dry_run: bool, run, free, staging: Path) -> int:
     history: dict[str, str] = {}
     if sab:
         try:
@@ -567,10 +592,12 @@ def drain(roots: list[Path], radarr: Radarr, sab: Sab | None, category: str, max
                 deferred += 1
                 continue
         log(f"job: {job}")
+        # A copy counts once it is tried, whatever happens after: a disc copied
+        # whose import then failed is still a full write to the HDDs.
+        remuxed += will_copy and not dry_run
         try:
             outcome = process(job, root, staging, radarr, sab, history, dry_run, run, free)
             log(f"  {outcome}")
-            remuxed += will_copy and outcome != "planned"
         except NeedsAttention as err:
             failed += 1
             log(f"  FAILED: {err}")

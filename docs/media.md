@@ -235,7 +235,8 @@ Fix the cause, delete the marker, and the next run retries. The usual fixes:
   `/media/complete/disc-remux/<job>/`, and the retry imports it without copying
   the disc again.
 
-**Run it now / see the plan:**
+**Run it now / see the plan.** A manual run is safe next to the scheduled one: each run takes a lock
+(`/media/complete/.disc-remux.lock`), and a second run finds it held and exits.
 ```sh
 kubectl -n media create job --from=cronjob/disc-remux disc-remux-manual
 # the plan only: finds, chooses and matches, but copies, imports and deletes nothing

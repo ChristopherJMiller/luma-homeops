@@ -259,17 +259,27 @@ class RadarrSim:
             ("GET", "/api/v3/queue"): {"records": self.queue},
             ("GET", "/api/v3/parse"): lambda p, b: {},
             ("GET", "/api/v3/qualitydefinition"): [{"quality": {"id": 0, "name": "Unknown"}}, {"quality": DVD}],
-            ("GET", "/api/v3/manualimport"): lambda p, b: [
-                {"path": str(f), "quality": {"quality": {"id": 0, "name": "Unknown"}, "revision": {"version": 1}},
-                 "languages": [], "releaseGroup": "AndreMor"}
-                for f in Path(p["folder"]).glob("*.mkv")
-            ],
+            ("GET", "/api/v3/manualimport"): self.manualimport,
             ("POST", "/api/v3/command"): self.command,
             ("GET", "/api/v3/command/7"): {"id": 7, "status": "completed"},
         }
         for mid in self.movies:
             r[("GET", f"/api/v3/movie/{mid}")] = lambda p, b, mid=mid: dict(self.movies[mid], originalLanguage={"id": 1, "name": "English"})
         return r
+
+    guess = "Unknown"  # what Radarr parses from the file name
+
+    def manualimport(self, params, body):
+        # Radarr 6: given a movieId it ignores `folder` and scans the movie's own
+        # library folder, a 500 when the movie has none yet (seen live).
+        if "movieId" in params:
+            raise urllib.error.HTTPError("http://radarr/api/v3/manualimport", 500,
+                                         "DirectoryNotFoundException", {}, io.BytesIO(b"{}"))
+        return [
+            {"path": str(f), "quality": {"quality": {"id": 5, "name": self.guess}, "revision": {"version": 1}},
+             "languages": [], "releaseGroup": "AndreMor"}
+            for f in Path(params["folder"]).glob("*.mkv")
+        ]
 
     def command(self, params, body):
         assert body["name"] == "ManualImport" and body["importMode"] == "move"
@@ -393,6 +403,26 @@ def test_sabnzbd_history_storage_can_be_the_disc_file_itself(tmp_path):
     assert m.nzo_for(job, {str(job) + " (2)/x.iso": "SABnzbd_nzo_other"}) is None
 
 
+def test_a_disc_copy_imports_as_dvd_whatever_radarr_guesses(tmp_path):
+    root = tmp_path / "disc"
+    disc_job(root)
+    sim = RadarrSim([MOZART])
+    sim.guess = "WEBDL-720p"  # what Radarr 6 called the first real copy
+    assert drain(root, radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy) == 0
+    assert sim.imports[0]["quality"]["quality"] == DVD
+
+
+def test_a_plain_video_keeps_radarrs_quality(tmp_path):
+    root = tmp_path / "disc"
+    job = root / "Baby.Mozart.1998.720p.WEB-DL {tmdb-46843}"
+    job.mkdir(parents=True)
+    (job / "baby.mozart.mkv").write_bytes(b"mkv")
+    sim = RadarrSim([MOZART])
+    sim.guess = "WEBDL-720p"
+    assert drain(root, radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy) == 0
+    assert sim.imports[0]["quality"]["quality"]["name"] == "WEBDL-720p"
+
+
 def test_drain_empties_the_ssd_first_then_oldest_first(tmp_path):
     ssd, media = tmp_path / "ssd" / "disc-done", tmp_path / "media" / "disc"
     movies = [dict(MOZART, id=i, tmdbId=1000 + i) for i in range(3)]
@@ -448,6 +478,32 @@ def test_a_failed_import_keeps_the_copy_and_the_retry_reuses_it(tmp_path):
     assert drain(root, radarr_for(sim), None, "disc", 2, run=run, free=roomy) == 0
     assert not any(c[0] == "ffmpeg" for c in run.calls)  # no second copy onto the HDDs
     assert sim.movies[134]["hasFile"] and not job.exists() and not staged.parent.exists()
+
+
+def test_a_copy_whose_import_fails_still_counts_against_the_run(tmp_path):
+    root = tmp_path / "disc"
+    movies = [dict(MOZART, id=i, tmdbId=1000 + i) for i in range(2)]
+    first, second = disc_job(root, "First {tmdb-1000}"), disc_job(root, "Second {tmdb-1001}")
+    os.utime(first, (1, 1))
+    broken = RadarrSim(movies).routes()
+    broken[("GET", "/api/v3/manualimport")] = urllib.error.URLError("radarr restarting")  # a retry, not a failure
+    run = FakeRun()
+    assert drain(root, m.Radarr("http://radarr", "k", opener=FakeHttp(broken)), None, "disc", 1, run=run, free=roomy) == 1
+    copies = [c for c in run.calls if c[0] == "ffmpeg" and c[-1] != "-"]
+    assert len(copies) == 1 and second.exists()  # one HDD write per run, even when the import fails
+
+
+def test_a_second_run_leaves_the_queue_to_the_first(tmp_path):
+    import fcntl
+    root = tmp_path / "disc"
+    job = disc_job(root)
+    with open(tmp_path / m.LOCK_NAME, "a") as held:  # the first run, mid-copy
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run = FakeRun()
+        assert drain(root, radarr_for(RadarrSim([MOZART])), None, "disc", 1, run=run, free=roomy) == 0
+        assert job.exists() and not run.calls
+    assert drain(root, radarr_for(RadarrSim([MOZART])), None, "disc", 1, run=FakeRun(), free=roomy) == 0
+    assert not job.exists()  # once it is free, the next run drains
 
 
 def test_drain_dry_run_changes_nothing(tmp_path):
