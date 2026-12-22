@@ -9,7 +9,7 @@ spec:
   source:
     repoURL: https://realliance.github.io/helm-mega-media
     chart: mega-media
-    targetRevision: 0.15.1
+    targetRevision: 0.15.2
     helm:
       releaseName: mm
       valuesObject:
@@ -35,11 +35,13 @@ spec:
           # advance the pin to a metrics-serving build. Pinning (vs :latest) still
           # forces the kubelet to pull instead of reusing a cached `:latest`.
           mode: deployment
-          # 0c8762d (chart 0.15.1): tag-routed extra download clients
-          # (arrs.radarr.extraDownloadClients) and qualityDefinitions.
+          # 79bbee4 (chart 0.15.2): collapses identical copies of a managed
+          # record (Radarr had two "Plex" notifications). 0.15.0/0.15.1 brought
+          # tag-routed extra download clients (arrs.radarr.extraDownloadClients)
+          # and qualityDefinitions.
           # c541948 (0.14.0) brought per-*arr SAB field names, Plex Connect and
           # mediaManagement.
-          tag: 0c8762d
+          tag: 79bbee4
           # Sonarr/Radarr tell Plex to rescan the touched folder on import,
           # upgrade, rename and delete. Same Plex token Ombi uses.
           plexNotify:
