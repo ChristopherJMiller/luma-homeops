@@ -1,7 +1,7 @@
 # disc-remux: DVD downloads into Radarr
 
-**Status:** built 2026-12-22. The CronJob is enabled once CI publishes the
-image and its pin lands. Discs finish on the SSD scratch; it runs every 5 minutes.
+**Status:** live 2026-12-22 (the four Baby Einstein DVDs were its first
+jobs). Discs finish on the SSD scratch; the CronJob runs every 5 minutes.
 **Runbook:** `docs/media.md`, "Disc remux".
 
 ## Why

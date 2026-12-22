@@ -67,7 +67,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: disc-remux
-              image: ghcr.io/christopherjmiller/disc-remux:PENDING-first-ci-publish
+              image: ghcr.io/christopherjmiller/disc-remux:sha-df84a0f@sha256:a243189ada5da8261c0638ed642350cb841659c01c8cf970e046b9eea5c957f8
               command: ["python3", "/app/disc_remux.py", "run"]
               securityContext:
                 allowPrivilegeEscalation: false

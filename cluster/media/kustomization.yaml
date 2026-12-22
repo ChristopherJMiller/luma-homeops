@@ -27,9 +27,7 @@ resources:
   - mediadav.yaml
   - spelunkr-iptv.yaml
   - pwhl-condensed.yaml
-  # Off until CI has published its image and the pin in disc-remux.yaml is real
-  # (docs/media.md, "Disc remux"); the script ConfigMap below is inert alone.
-  # - disc-remux.yaml
+  - disc-remux.yaml # DVD downloads into Radarr (docs/media.md, "Disc remux")
 # The hash suffix gives each script change a new ConfigMap name, so the
 # CronJob's next run picks it up.
 configMapGenerator:
