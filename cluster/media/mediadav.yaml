@@ -115,7 +115,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: httpd
-          image: httpd:2.4.71@sha256:eef26a140e2817b6d9fa9b9eba883eb79b5a40032ca988503c8f7e40f90d0959
+          image: httpd:2.4.72@sha256:1d8c9f08f254f0c26dd44956602919754ee47cc82290f6ab57ea8b89ee9490fc
           # Not httpd-foreground: it removes a pid file under the read-only root.
           command: ["httpd", "-DFOREGROUND"]
           ports:
