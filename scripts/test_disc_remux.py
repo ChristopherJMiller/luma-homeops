@@ -486,6 +486,16 @@ def test_sabnzbd_has_the_disc_category_and_keeps_isos():
     assert "exe" in [e.strip() for e in unwanted.split(",")]  # the rest of the list stays
 
 
+def test_sabnzbd_ini_survives_the_charts_shell_echo():
+    # The chart's init-ini writes this ini inside a single-quoted `sh -c "echo '...'"`.
+    # One apostrophe (a comment saying "SABnzbd's") ends the string, and the
+    # rest is parsed as shell: init-ini crash-looped and SABnzbd was down
+    # (2026-12-22). No apostrophes, anywhere in the ini.
+    values = yaml.safe_load(VALUES.read_text())["spec"]["source"]["helm"]["valuesObject"]
+    lines = [n for n, line in enumerate(values["sabnzbd"]["ini"].splitlines(), 1) if "'" in line]
+    assert not lines, f"apostrophes on ini lines {lines}"
+
+
 # --- Integration: a real DVD through the real tools ---------------------------
 
 

@@ -310,7 +310,7 @@ spec:
             enable_all_par = 0
             sanitize_safe = 0
             cleanup_list = ,
-            # SABnzbd's stock list minus iso (2026-12-22): a DVD's disc image is
+            # The stock SABnzbd list minus iso (2026-12-22): the disc image of a DVD is
             # what the disc category downloads (disc-remux), and nothing here
             # mounts or opens an .iso. The list applies to every category.
             unwanted_extensions = ade, adp, app, application, appref-ms, asp, aspx, asx, bas, bat, bgi, cab, cer, chm, cmd, cnt, com, cpl, crt, csh, der, diagcab, exe, fxp, gadget, grp, hlp, hpj, hta, htc, inf, ins, isp, its, jar, jnlp, js, jse, ksh, lnk, mad, maf, mag, mam, maq, mar, mas, mat, mau, mav, maw, mcf, mda, mdb, mde, mdt, mdw, mdz, msc, msh, msh1, msh2, mshxml, msh1xml, msh2xml, msi, msp, mst, msu, ops, osd, pcd, pif, pl, plg, prf, prg, printerexport, ps1, ps1xml, ps2, ps2xml, psc1, psc2, psd1, psdm1, pst, py, pyc, pyo, pyw, pyz, pyzw, reg, scf, scr, sct, shb, shs, sln, theme, tmp, url, vb, vbe, vbp, vbs, vcxproj, vhd, vhdx, vsmacros, vsw, webpnp, website, ws, wsc, wsf, wsh, xbap, xll, xnk
@@ -605,7 +605,8 @@ spec:
             priority = -100
             # DVD downloads for the disc-remux CronJob (cluster/media/disc-remux.yaml),
             # which turns each into an MKV of its feature and imports it into Radarr.
-            # Grab into it by hand (docs/media.md, "Disc remux").
+            # Grab into it by hand: docs/media.md, section Disc remux. No apostrophes
+            # anywhere in this ini: the chart writes it inside a single-quoted sh echo.
             [[disc]]
             name = disc
             order = 6
