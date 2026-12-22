@@ -1,0 +1,553 @@
+"""Tests for cluster/media/disc-remux/disc_remux.py and its CronJob.
+
+The script drains SABnzbd's `disc` category: DVD downloads become MKVs of
+their feature and are imported into Radarr
+(docs/superpowers/specs/2026-12-22-disc-remux-design.md).
+
+The integration tests at the bottom author a real (unencrypted) DVD with
+dvdauthor and copy it with the real ffmpeg; they run when ffmpeg with the
+dvdvideo demuxer, lsdvd, dvdauthor and genisoimage are on PATH (CI's image
+job, or `nix shell nixpkgs#ffmpeg-full nixpkgs#lsdvd nixpkgs#dvdauthor
+nixpkgs#cdrkit`) and are skipped otherwise.
+"""
+
+import functools
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "cluster/media/disc-remux/disc_remux.py"
+MANIFEST = ROOT / "cluster/media/disc-remux.yaml"
+KUSTOMIZATION = ROOT / "cluster/media/kustomization.yaml"
+VALUES = ROOT / "cluster/applications/mega-media-release.yaml"
+
+_spec = importlib.util.spec_from_file_location("disc_remux", SCRIPT)
+m = importlib.util.module_from_spec(_spec)
+sys.modules["disc_remux"] = m
+_spec.loader.exec_module(m)
+
+LSDVD = """lsdvd = {
+  'device' : 'disc.iso',
+  'title' : 'BABY_MOZART',
+  'track' : [
+    { 'ix' : 1, 'length' : 31.000, 'vts_id' : 'DVDVIDEO-VTS', },
+    { 'ix' : 2, 'length' : 1842.533, 'vts_id' : 'DVDVIDEO-VTS', },
+    { 'ix' : 3, 'length' : 412.100, 'vts_id' : 'DVDVIDEO-VTS', },
+  ],
+  'longest_track' : 2,
+}
+"""
+
+
+def T(n, s):
+    return m.Title(n, s)
+
+
+# --- Finding the disc and the feature -------------------------------------
+
+
+def test_parse_lsdvd():
+    assert m.parse_lsdvd(LSDVD) == [T(1, 31.0), T(2, 1842.533), T(3, 412.1)]
+
+
+def test_choose_takes_the_longest_title():
+    src = Path("/d/disc.iso")
+    assert m.choose({src: m.parse_lsdvd(LSDVD)}) == m.Choice(src, T(2, 1842.533))
+
+
+def test_choose_ignores_titles_under_five_minutes():
+    with pytest.raises(m.NeedsAttention, match="longer than 5 minutes"):
+        m.choose({Path("/d"): [T(1, 31), T(2, 299)]})
+
+
+def test_choose_two_equal_titles_takes_the_lower_number():
+    # a "play all" beside the feature, or full-screen and wide-screen copies
+    src = Path("/d")
+    assert m.choose({src: [T(4, 1800), T(2, 1795), T(1, 60)]}).title == T(2, 1795)
+
+
+def test_choose_three_equal_titles_is_copy_protection_and_needs_a_person():
+    with pytest.raises(m.NeedsAttention, match="share the longest length"):
+        m.choose({Path("/d"): [T(1, 1800), T(2, 1801), T(3, 1799), T(4, 60)]})
+
+
+def test_choose_across_discs_takes_the_longest_feature():
+    d1, d2 = Path("/j/DISC1"), Path("/j/DISC2")
+    got = m.choose({d1: [T(1, 1500)], d2: [T(1, 2400), T(2, 600)]})
+    assert got == m.Choice(d2, T(1, 2400))
+
+
+def test_title_override():
+    src = Path("/d")
+    assert m.choose({src: [T(1, 1800), T(2, 1801), T(3, 1799)]}, override=3).title == T(3, 1799)
+    with pytest.raises(m.NeedsAttention, match="does not have"):
+        m.choose({src: [T(1, 1800)]}, override=7)
+    with pytest.raises(m.NeedsAttention, match="exactly one disc"):
+        m.choose({Path("/a"): [T(1, 900)], Path("/b"): [T(1, 900)]}, override=1)
+
+
+def test_job_dirs_skips_unfinished_failed_and_hidden(tmp_path):
+    for name in ["Baby.Mozart", "_UNPACK_Baby.Beethoven", "_FAILED_Other", ".trash"]:
+        (tmp_path / name).mkdir()
+    (tmp_path / "stray.nzb").write_text("")
+    assert [p.name for p in m.job_dirs(tmp_path)] == ["Baby.Mozart"]
+    assert m.job_dirs(tmp_path / "missing") == []
+
+
+def test_find_sources_and_videos(tmp_path):
+    (tmp_path / "VIDEO_TS").mkdir()
+    (tmp_path / "DISC2" / "video_ts").mkdir(parents=True)
+    (tmp_path / "extras" / "Bonus.ISO").parent.mkdir()
+    (tmp_path / "extras" / "Bonus.ISO").write_bytes(b"")
+    (tmp_path / "x.mkv").write_bytes(b"")
+    (tmp_path / "x.mkv.part").write_bytes(b"")
+    (tmp_path / "x-sample.mkv").write_bytes(b"")
+    assert m.find_sources(tmp_path) == sorted([tmp_path, tmp_path / "DISC2", tmp_path / "extras" / "Bonus.ISO"])
+    assert m.find_videos(tmp_path) == [tmp_path / "x.mkv"]
+
+
+def test_tmdb_from_name_and_override(tmp_path):
+    job = tmp_path / "Baby Einstein Baby Mozart {tmdb-46843}"
+    job.mkdir()
+    assert m.tmdb_for(job) == "46843"
+    (job / m.TMDB_OVERRIDE).write_text("13865\n")
+    assert m.tmdb_for(job) == "13865"  # the file wins
+    (job / m.TMDB_OVERRIDE).write_text("Baby Mozart")
+    with pytest.raises(m.NeedsAttention):
+        m.tmdb_for(job)
+    plain = tmp_path / "Baby.Einstein.Baby.Mozart.DVD5"
+    plain.mkdir()
+    assert m.tmdb_for(plain) is None
+    assert m.tmdb_for(tmp_path / "x {tmdbid-99}") == "99"
+
+
+# --- Copying the title -----------------------------------------------------
+
+
+def test_remux_command_copies_everything_and_flacs_dvd_lpcm():
+    streams = [
+        {"index": 0, "codec_type": "video", "codec_name": "mpeg2video"},
+        {"index": 1, "codec_type": "audio", "codec_name": "ac3"},
+        {"index": 2, "codec_type": "audio", "codec_name": "pcm_dvd"},
+        {"index": 3, "codec_type": "subtitle", "codec_name": "dvd_subtitle"},
+        {"index": 4, "codec_type": "data", "codec_name": "dvd_nav_packet"},
+    ]
+    cmd = m.remux_command(Path("/j/disc.iso"), 2, streams, Path("/j/out.mkv.part"))
+    assert cmd[cmd.index("-f") + 1] == "dvdvideo" and cmd[cmd.index("-title") + 1] == "2"
+    maps = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-map"]
+    assert maps == ["0:v:0", "0:1", "0:2", "0:3"]  # no data streams
+    assert cmd[cmd.index("-c") + 1] == "copy"
+    assert cmd[cmd.index("-c:a:1") + 1] == "flac" and "-c:a:0" not in cmd
+    assert cmd[-3:] == ["-f", "matroska", "/j/out.mkv.part"]
+
+
+class FakeRun:
+    """Answers lsdvd / ffprobe / ffmpeg like the real tools, from canned results."""
+
+    def __init__(self, duration="1840.1", decode_errors=0, ffmpeg_rc=0):
+        self.duration, self.decode_errors, self.ffmpeg_rc = duration, decode_errors, ffmpeg_rc
+        self.calls = []
+
+    def __call__(self, cmd, **kw):
+        self.calls.append(cmd)
+        tool = cmd[0]
+        if tool == "lsdvd":
+            return SimpleNamespace(returncode=0, stdout=LSDVD, stderr="")
+        if tool == "ffprobe" and "-show_streams" in cmd:
+            streams = [{"index": 0, "codec_type": "video"}, {"index": 1, "codec_type": "audio", "codec_name": "ac3"}]
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"streams": streams}), stderr="")
+        if tool == "ffprobe":
+            return SimpleNamespace(returncode=0, stdout=self.duration + "\n", stderr="")
+        if tool == "ffmpeg" and cmd[-1] == "-":  # the decode check
+            return SimpleNamespace(returncode=0, stdout="", stderr="[mpeg2video] ac-tex damaged\n" * self.decode_errors)
+        if tool == "ffmpeg":
+            if self.ffmpeg_rc == 0:
+                Path(cmd[-1]).write_bytes(b"mkv")
+            return SimpleNamespace(returncode=self.ffmpeg_rc, stdout="", stderr="boom")
+        raise AssertionError(cmd)
+
+
+def roomy(_):
+    return SimpleNamespace(free=10**12)
+
+
+def disc_job(root, name="Baby.Einstein.Baby.Mozart.NTSC.USA.DVD5-AndreMor {tmdb-46843}"):
+    job = root / name
+    (job / "VIDEO_TS").mkdir(parents=True)
+    (job / "VIDEO_TS" / "VTS_01_1.VOB").write_bytes(b"x" * 1000)
+    return job
+
+
+def test_remux_writes_through_part_and_checks(tmp_path):
+    job = disc_job(tmp_path)
+    out = job / "out.mkv"
+    choice = m.Choice(job, T(2, 1842.5))
+    assert m.remux(choice, out, FakeRun(), roomy) == out and out.exists()
+    assert not out.with_name("out.mkv.part").exists()
+
+
+def test_remux_rejects_a_short_copy(tmp_path):
+    job = disc_job(tmp_path)
+    with pytest.raises(m.NeedsAttention, match="runs 900s"):
+        m.remux(m.Choice(job, T(2, 1842.5)), job / "out.mkv", FakeRun(duration="900"), roomy)
+    assert not list(job.glob("out.mkv*"))  # the partial copy is gone
+
+
+def test_remux_rejects_a_copy_that_does_not_decode(tmp_path):
+    # what a disc libdvdcss could not decrypt looks like
+    job = disc_job(tmp_path)
+    with pytest.raises(m.NeedsAttention, match="encrypted or damaged"):
+        m.remux(m.Choice(job, T(2, 1842.5)), job / "out.mkv", FakeRun(decode_errors=400), roomy)
+
+
+def test_remux_waits_for_disk_space(tmp_path):
+    job = disc_job(tmp_path)
+    with pytest.raises(m.Transient, match="free"):
+        m.remux(m.Choice(job, T(2, 1842.5)), job / "out.mkv", FakeRun(), lambda _: SimpleNamespace(free=10))
+
+
+# --- Services --------------------------------------------------------------
+
+
+class FakeHttp:
+    """A urlopen stand-in that routes (method, path) to a handler."""
+
+    def __init__(self, routes):
+        self.routes, self.requests = routes, []
+
+    def __call__(self, req, timeout=None):
+        self.requests.append(req)
+        url = urllib.parse.urlsplit(req.full_url)
+        params = dict(urllib.parse.parse_qsl(url.query))
+        body = json.loads(req.data) if req.data else None
+        handler = self.routes.get((req.get_method(), url.path))
+        if handler is None:
+            raise AssertionError(f"unexpected {req.get_method()} {url.path}")
+        result = handler(params, body) if callable(handler) else handler
+        if isinstance(result, Exception):
+            raise result
+        return io.BytesIO(json.dumps(result).encode())
+
+
+DVD = {"id": 2, "name": "DVD", "source": "dvd", "resolution": 480}
+
+
+class RadarrSim:
+    """Just enough Radarr: a library, a queue, parse, and manual import that moves files."""
+
+    def __init__(self, movies, queue=(), root=None):
+        self.movies = {mv["id"]: dict(mv, hasFile=False) for mv in movies}
+        self.queue, self.imports, self.root = list(queue), [], root
+
+    def routes(self):
+        r = {
+            ("GET", "/api/v3/movie"): lambda p, b: [mv for mv in self.movies.values() if str(mv["tmdbId"]) == p["tmdbId"]],
+            ("GET", "/api/v3/queue"): {"records": self.queue},
+            ("GET", "/api/v3/parse"): lambda p, b: {},
+            ("GET", "/api/v3/qualitydefinition"): [{"quality": {"id": 0, "name": "Unknown"}}, {"quality": DVD}],
+            ("GET", "/api/v3/manualimport"): lambda p, b: [
+                {"path": str(f), "quality": {"quality": {"id": 0, "name": "Unknown"}, "revision": {"version": 1}},
+                 "languages": [], "releaseGroup": "AndreMor"}
+                for f in Path(p["folder"]).glob("*.mkv")
+            ],
+            ("POST", "/api/v3/command"): self.command,
+            ("GET", "/api/v3/command/7"): {"id": 7, "status": "completed"},
+        }
+        for mid in self.movies:
+            r[("GET", f"/api/v3/movie/{mid}")] = lambda p, b, mid=mid: dict(self.movies[mid], originalLanguage={"id": 1, "name": "English"})
+        return r
+
+    def command(self, params, body):
+        assert body["name"] == "ManualImport" and body["importMode"] == "move"
+        for f in body["files"]:
+            self.imports.append(f)
+            Path(f["path"]).unlink()  # Radarr moves it into the library
+            self.movies[f["movieId"]]["hasFile"] = True
+        return {"id": 7, "status": "queued"}
+
+
+def radarr_for(sim):
+    return m.Radarr("http://radarr", "k", opener=FakeHttp(sim.routes()))
+
+
+MOZART = {"id": 134, "tmdbId": 46843, "title": "Baby Einstein: Baby Mozart"}
+
+
+def test_movie_id_prefers_tmdb_then_queue_then_parse(tmp_path):
+    sim = RadarrSim([MOZART], queue=[{"downloadId": "SABnzbd_nzo_abc", "movieId": 134}])
+    radarr = radarr_for(sim)
+    assert radarr.movie_id(tmp_path / "x {tmdb-46843}", None) == (134, "tmdb 46843")
+    assert radarr.movie_id(tmp_path / "Baby.Mozart.DVD5", "SABnzbd_nzo_abc") == (134, "radarr queue")
+    with pytest.raises(m.NeedsAttention, match="cannot tell which movie"):
+        radarr.movie_id(tmp_path / "Baby.Mozart.DVD5", "SABnzbd_nzo_other")
+    with pytest.raises(m.NeedsAttention, match="not in Radarr"):
+        radarr.movie_id(tmp_path / "x {tmdb-1}", None)
+
+
+def test_import_sets_dvd_quality_and_the_movies_language(tmp_path):
+    job = tmp_path / "job"
+    job.mkdir()
+    video = job / "job.mkv"
+    video.write_bytes(b"mkv")
+    sim = RadarrSim([MOZART])
+    radarr_for(sim).import_file(134, video, "SABnzbd_nzo_abc", sleep=lambda s: None)
+    (sent,) = sim.imports
+    assert sent["movieId"] == 134 and sent["downloadId"] == "SABnzbd_nzo_abc"
+    assert sent["quality"]["quality"] == DVD  # Unknown -> DVD, revision kept
+    assert sent["quality"]["revision"] == {"version": 1}
+    assert sent["languages"] == [{"id": 1, "name": "English"}]
+
+
+def test_import_accepts_radarr_having_imported_it_already(tmp_path):
+    sim = RadarrSim([MOZART])
+    sim.movies[134]["hasFile"] = True
+    radarr_for(sim).import_file(134, tmp_path / "gone.mkv", None)  # no error, no command
+    assert sim.imports == []
+
+
+def test_api_errors_split_into_retry_and_attention():
+    def boom(code):
+        return urllib.error.HTTPError("http://r/x", code, "x", {}, io.BytesIO(b"nope"))
+
+    api = m.Api("http://r", "k", opener=FakeHttp({("GET", "/a"): boom(503), ("GET", "/b"): boom(400),
+                                                    ("GET", "/c"): urllib.error.URLError("refused")}))
+    with pytest.raises(m.Transient):
+        api.request("/a")
+    with pytest.raises(m.NeedsAttention):
+        api.request("/b")
+    with pytest.raises(m.Transient):
+        api.request("/c")
+
+
+# --- The drain -------------------------------------------------------------
+
+
+def test_remove_job_stays_inside_the_queue_folder(tmp_path):
+    root = tmp_path / "disc"
+    (root / "job").mkdir(parents=True)
+    m.remove_job(root / "job", root)
+    assert not (root / "job").exists()
+    m.remove_job(root / "job", root)  # already gone: fine
+    with pytest.raises(m.NeedsAttention):
+        m.remove_job(root, root)
+    (tmp_path / "elsewhere").mkdir()
+    with pytest.raises(m.NeedsAttention):
+        m.remove_job(root / ".." / "elsewhere", root)
+    assert (tmp_path / "elsewhere").exists()
+
+
+class SabSim:
+    def __init__(self, history):
+        self.history, self.deleted = history, []
+
+    def routes(self):
+        def api(params, body):
+            assert params["apikey"] == "s"
+            if params.get("name") == "delete":
+                self.deleted.append(params["value"])
+                return {"status": True}
+            return {"history": {"slots": self.history}}
+        return {("GET", "/api"): api}
+
+
+def test_drain_imports_a_disc_and_cleans_up(tmp_path):
+    root = tmp_path / "disc"
+    job = disc_job(root)
+    sim, sab_sim = RadarrSim([MOZART]), SabSim([{"storage": str(job), "nzo_id": "SABnzbd_nzo_abc"}])
+    sab = m.Sab("http://sab", "s", opener=FakeHttp(sab_sim.routes()))
+    rc = m.drain(root, radarr_for(sim), sab, "disc", max_remux=2, run=FakeRun(), free=roomy)
+    assert rc == 0
+    assert sim.movies[134]["hasFile"] and sim.imports[0]["path"] == str(job / f"{job.name}.mkv")
+    assert not job.exists() and sab_sim.deleted == ["SABnzbd_nzo_abc"]
+
+
+def test_drain_dry_run_changes_nothing(tmp_path):
+    root = tmp_path / "disc"
+    job = disc_job(root)
+    run = FakeRun()
+    assert m.drain(root, radarr_for(RadarrSim([MOZART])), None, "disc", 2, dry_run=True, run=run, free=roomy) == 0
+    assert job.exists() and not (job / m.FAILED_MARKER).exists()
+    assert not any(c[0] == "ffmpeg" for c in run.calls)
+
+
+def test_drain_marks_a_failure_once_and_skips_it_afterwards(tmp_path):
+    root = tmp_path / "disc"
+    job = disc_job(root, "Mystery.Disc.DVD5")  # no TMDB id and no tracked download
+    radarr = radarr_for(RadarrSim([MOZART]))
+    assert m.drain(root, radarr, None, "disc", 2, run=FakeRun(), free=roomy) == 1
+    reason = json.loads((job / m.FAILED_MARKER).read_text())["reason"]
+    assert "cannot tell which movie" in reason
+    assert m.drain(root, radarr, None, "disc", 2, run=FakeRun(), free=roomy) == 0  # marked: skipped, no new alert
+    (job / m.FAILED_MARKER).unlink()
+    (job / m.TMDB_OVERRIDE).write_text("46843")
+    assert m.drain(root, radarr, None, "disc", 2, run=FakeRun(), free=roomy) == 0 and not job.exists()
+
+
+def test_drain_stops_after_max_copies(tmp_path):
+    root = tmp_path / "disc"
+    movies = [dict(MOZART, id=i, tmdbId=1000 + i) for i in range(3)]
+    jobs = [disc_job(root, f"Disc{i} {{tmdb-{1000 + i}}}") for i in range(3)]
+    os.utime(jobs[0], (1, 1))  # oldest first
+    assert m.drain(root, radarr_for(RadarrSim(movies)), None, "disc", max_remux=2, run=FakeRun(), free=roomy) == 0
+    assert [j.exists() for j in jobs] == [False, False, True]
+
+
+def test_drain_retries_when_radarr_is_down(tmp_path):
+    root = tmp_path / "disc"
+    job = disc_job(root)
+    down = m.Radarr("http://radarr", "k", opener=FakeHttp({("GET", "/api/v3/movie"): urllib.error.URLError("refused")}))
+    assert m.drain(root, down, None, "disc", 2, run=FakeRun(), free=roomy) == 1
+    assert not (job / m.FAILED_MARKER).exists()  # not the job's fault
+
+
+def test_drain_imports_a_plain_video_that_landed_in_the_category(tmp_path):
+    root = tmp_path / "disc"
+    job = root / "Baby.Mozart.1998.DVDRip.x264 {tmdb-46843}"
+    job.mkdir(parents=True)
+    (job / "baby.mozart.mkv").write_bytes(b"mkv")
+    sim = RadarrSim([MOZART])
+    assert m.drain(root, radarr_for(sim), None, "disc", 2, run=FakeRun(), free=roomy) == 0
+    assert sim.imports[0]["path"].endswith("baby.mozart.mkv") and not job.exists()
+
+
+# --- Manifests and SABnzbd ---------------------------------------------------
+
+
+@functools.cache
+def cronjob():
+    return yaml.safe_load(MANIFEST.read_text())
+
+
+def enabled():
+    kust = yaml.safe_load(KUSTOMIZATION.read_text())
+    return "disc-remux.yaml" in kust["resources"]
+
+
+def test_cronjob_shape():
+    cj = cronjob()
+    spec = cj["spec"]
+    assert spec["schedule"] == "*/15 * * * *" and spec["concurrencyPolicy"] == "Forbid"
+    job = spec["jobTemplate"]["spec"]
+    assert job["backoffLimit"] == 0
+    pod = job["template"]["spec"]
+    c = pod["containers"][0]
+    assert c["command"] == ["python3", "/app/disc_remux.py", "run"]
+    assert c["image"].startswith("ghcr.io/christopherjmiller/disc-remux:")
+    assert pod["securityContext"]["runAsUser"] == 1000 and pod["securityContext"]["runAsGroup"] == 1000
+    assert "fsGroup" not in pod["securityContext"]  # never chown the 3 TB SMR volume
+    assert c["securityContext"]["readOnlyRootFilesystem"] is True
+    term = pod["affinity"]["podAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0]
+    assert term["labelSelector"]["matchLabels"] == {"app.kubernetes.io/name": "mm-plex"}
+    mounts = {v["name"]: v["mountPath"] for v in c["volumeMounts"]}
+    assert mounts["media"] == "/media"  # Radarr's and SABnzbd's path, so imports are renames
+    claims = {v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"] if "persistentVolumeClaim" in v}
+    assert claims == {"mm-media"}
+    env = {e["name"]: e for e in c["env"]}
+    assert env["RADARR_API_KEY"]["valueFrom"]["secretKeyRef"] == {"name": "api-keys", "key": "radarr"}
+    assert env["SAB_API_KEY"]["valueFrom"]["secretKeyRef"] == {"name": "api-keys", "key": "sabnzbd"}
+    assert env["SAB_CATEGORY"]["value"] == "disc"
+    assert env["DVDCSS_CACHE"]["value"].startswith("/tmp/")  # the root filesystem is read-only
+    assert next(v for v in pod["volumes"] if "configMap" in v)["configMap"]["name"] == "disc-remux-script"
+
+
+def test_cronjob_is_only_enabled_with_a_published_pinned_image():
+    image = cronjob()["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["image"]
+    if enabled():
+        assert re.fullmatch(r"ghcr\.io/christopherjmiller/disc-remux:sha-[0-9a-f]{7,}@sha256:[0-9a-f]{64}", image)
+
+
+def test_kustomization_ships_the_script():
+    kust = yaml.safe_load(KUSTOMIZATION.read_text())
+    gen = next(g for g in kust["configMapGenerator"] if g["name"] == "disc-remux-script")
+    assert gen["files"] == ["disc_remux.py=disc-remux/disc_remux.py"]
+
+
+def test_sabnzbd_has_the_disc_category_and_keeps_isos():
+    text = VALUES.read_text()
+    block = re.search(r"\[\[disc\]\]\n(?P<body>(?:\s+\w+ = .*\n)+)", text)
+    assert block, "no [[disc]] category in the SABnzbd ini"
+    body = dict(re.findall(r"(\w+) = (.*)", block["body"]))
+    assert body["name"] == "disc" and body["dir"] == "disc"
+    unwanted = re.search(r"unwanted_extensions = (.*)", text)[1]
+    assert "iso" not in [e.strip() for e in unwanted.split(",")]  # an .iso is the disc itself
+    assert "exe" in [e.strip() for e in unwanted.split(",")]  # the rest of the list stays
+
+
+# --- Integration: a real DVD through the real tools ---------------------------
+
+
+def _has_tools():
+    if not all(shutil.which(t) for t in ("ffmpeg", "ffprobe", "lsdvd", "dvdauthor", "genisoimage")):
+        return False
+    out = subprocess.run(["ffmpeg", "-hide_banner", "-demuxers"], capture_output=True, text=True).stdout
+    return " dvdvideo " in out
+
+
+HAVE_TOOLS = _has_tools()
+# CI sets this so a missing tool fails the run instead of skipping the tests.
+if os.environ.get("DISC_REMUX_REQUIRE_TOOLS") and not HAVE_TOOLS:
+    raise RuntimeError("DISC_REMUX_REQUIRE_TOOLS is set but ffmpeg (dvdvideo), lsdvd, dvdauthor or genisoimage is missing")
+needs_tools = pytest.mark.skipif(not HAVE_TOOLS, reason="needs ffmpeg (dvdvideo), lsdvd, dvdauthor, genisoimage")
+
+
+@functools.cache
+def authored_dvd(base: Path) -> Path:
+    """A two-title NTSC DVD: a 6 s extra, then a 400 s feature with two audio tracks."""
+    env = dict(os.environ, VIDEO_FORMAT="NTSC")
+    q = ["-hide_banner", "-loglevel", "error", "-y"]
+    subprocess.run(["ffmpeg", *q, "-f", "lavfi", "-i", "testsrc=size=720x480:rate=30000/1001", "-f", "lavfi",
+                    "-i", "sine=frequency=440", "-t", "6", "-target", "ntsc-dvd", "-aspect", "4:3",
+                    str(base / "extra.mpg")], check=True)
+    subprocess.run(["ffmpeg", *q, "-f", "lavfi", "-i", "testsrc2=size=720x480:rate=30000/1001:duration=400",
+                    "-f", "lavfi", "-i", "sine=frequency=880:duration=400", "-f", "lavfi",
+                    "-i", "sine=frequency=220:duration=400", "-map", "0", "-map", "1", "-map", "2",
+                    "-target", "ntsc-dvd", "-b:v", "500k", "-aspect", "4:3", str(base / "feature.mpg")], check=True)
+    dvd = base / "dvd"
+    for args in (["-t", str(base / "extra.mpg")], ["-t", str(base / "feature.mpg")], ["-T"]):
+        subprocess.run(["dvdauthor", "-o", str(dvd), *args], check=True, env=env, capture_output=True)
+    subprocess.run(["genisoimage", "-quiet", "-dvd-video", "-V", "TEST", "-o", str(base / "disc.iso"), str(dvd)],
+                   check=True, capture_output=True)
+    return base
+
+
+@pytest.fixture(scope="module")
+def dvd(tmp_path_factory):
+    return authored_dvd(tmp_path_factory.mktemp("dvd"))
+
+
+@needs_tools
+@pytest.mark.parametrize("source", ["disc.iso", "dvd"])
+def test_real_disc_remuxes_its_feature(dvd, source, tmp_path):
+    titles = m.list_titles(dvd / source)
+    assert [t.number for t in titles] == [1, 2] and titles[1].seconds > 390
+    out = tmp_path / "feature.mkv"
+    assert m.main(["remux", str(dvd / source), str(out)]) == 0
+    probe = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json",
+                                       str(out)], capture_output=True, text=True, check=True).stdout)
+    kinds = [(s["codec_type"], s["codec_name"]) for s in probe["streams"]]
+    assert kinds == [("video", "mpeg2video"), ("audio", "ac3"), ("audio", "ac3")]  # copied, both tracks
+    assert float(probe["format"]["duration"]) > 390
+
+
+@needs_tools
+def test_real_drain_end_to_end(dvd, tmp_path):
+    root = tmp_path / "disc"
+    job = root / "Baby.Einstein.Test.NTSC.DVD5 {tmdb-46843}"
+    job.mkdir(parents=True)
+    shutil.copytree(dvd / "dvd" / "VIDEO_TS", job / "VIDEO_TS")
+    sim = RadarrSim([MOZART])
+    assert m.drain(root, radarr_for(sim), None, "disc", 2) == 0
+    assert sim.movies[134]["hasFile"] and not job.exists()

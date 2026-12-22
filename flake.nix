@@ -71,6 +71,49 @@
             ];
           };
         };
+
+        # ffmpeg for the disc-remux CronJob (cluster/media/disc-remux.yaml): the
+        # headless build plus libdvdnav and libdvdread, which the dvdvideo
+        # demuxer needs; nixpkgs' libdvdread links libdvdcss, which decrypts
+        # CSS. Not ffmpeg-full, the only cached build with them: its closure is
+        # 1.4 GiB (GTK, OpenCV, Samba, whisper.cpp...) and the image was 3.1 GB,
+        # pulled onto middle's NVMe beside etcd. With this one it is ~0.7 GB;
+        # ffmpeg compiles in a few minutes in CI (no binary cache has it).
+        disc-remux-ffmpeg = (pkgs.ffmpeg-headless.override {
+          withDvdnav = true;
+          withDvdread = true;
+        }).bin;
+
+        # The tools the script's tests need, from the same derivations as the
+        # image, so CI's integration tests exercise the ffmpeg that ships.
+        disc-remux-check = pkgs.buildEnv {
+          name = "disc-remux-check";
+          paths = [
+            disc-remux-ffmpeg
+            pkgs.lsdvd
+            pkgs.dvdauthor
+            pkgs.cdrkit # genisoimage
+            (pkgs.python3.withPackages (ps: [ ps.pytest ps.pyyaml ]))
+          ];
+        };
+
+        # Tools image for the CronJob; the script itself is a ConfigMap, so this
+        # changes only when nixpkgs does.
+        disc-remux-image = pkgs.dockerTools.streamLayeredImage {
+          name = "ghcr.io/christopherjmiller/disc-remux";
+          tag = "latest";
+          contents = [ pkgs.python3Minimal disc-remux-ffmpeg pkgs.lsdvd pkgs.dockerTools.fakeNss ];
+          extraCommands = "mkdir -p tmp && chmod 1777 tmp";
+          config = {
+            User = "1000:1000";
+            Env = [
+              "PATH=/bin"
+              "HOME=/tmp"
+              "DVDCSS_CACHE=/tmp/dvdcss"
+              "PYTHONDONTWRITEBYTECODE=1"
+            ];
+          };
+        };
       });
       devShells = forAllSystems (pkgs:
         let

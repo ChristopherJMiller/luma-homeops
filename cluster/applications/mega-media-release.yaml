@@ -310,7 +310,10 @@ spec:
             enable_all_par = 0
             sanitize_safe = 0
             cleanup_list = ,
-            unwanted_extensions = ade, adp, app, application, appref-ms, asp, aspx, asx, bas, bat, bgi, cab, cer, chm, cmd, cnt, com, cpl, crt, csh, der, diagcab, exe, fxp, gadget, grp, hlp, hpj, hta, htc, inf, ins, iso, isp, its, jar, jnlp, js, jse, ksh, lnk, mad, maf, mag, mam, maq, mar, mas, mat, mau, mav, maw, mcf, mda, mdb, mde, mdt, mdw, mdz, msc, msh, msh1, msh2, mshxml, msh1xml, msh2xml, msi, msp, mst, msu, ops, osd, pcd, pif, pl, plg, prf, prg, printerexport, ps1, ps1xml, ps2, ps2xml, psc1, psc2, psd1, psdm1, pst, py, pyc, pyo, pyw, pyz, pyzw, reg, scf, scr, sct, shb, shs, sln, theme, tmp, url, vb, vbe, vbp, vbs, vcxproj, vhd, vhdx, vsmacros, vsw, webpnp, website, ws, wsc, wsf, wsh, xbap, xll, xnk
+            # SABnzbd's stock list minus iso (2026-12-22): a DVD's disc image is
+            # what the disc category downloads (disc-remux), and nothing here
+            # mounts or opens an .iso. The list applies to every category.
+            unwanted_extensions = ade, adp, app, application, appref-ms, asp, aspx, asx, bas, bat, bgi, cab, cer, chm, cmd, cnt, com, cpl, crt, csh, der, diagcab, exe, fxp, gadget, grp, hlp, hpj, hta, htc, inf, ins, isp, its, jar, jnlp, js, jse, ksh, lnk, mad, maf, mag, mam, maq, mar, mas, mat, mau, mav, maw, mcf, mda, mdb, mde, mdt, mdw, mdz, msc, msh, msh1, msh2, mshxml, msh1xml, msh2xml, msi, msp, mst, msu, ops, osd, pcd, pif, pl, plg, prf, prg, printerexport, ps1, ps1xml, ps2, ps2xml, psc1, psc2, psd1, psdm1, pst, py, pyc, pyo, pyw, pyz, pyzw, reg, scf, scr, sct, shb, shs, sln, theme, tmp, url, vb, vbe, vbp, vbs, vcxproj, vhd, vhdx, vsmacros, vsw, webpnp, website, ws, wsc, wsf, wsh, xbap, xll, xnk
             action_on_unwanted_extensions = 2
             unwanted_extensions_mode = 0
             new_nzb_on_failure = 0
@@ -598,6 +601,17 @@ spec:
             pp = ""
             script = Default
             dir = music
+            newzbin = ""
+            priority = -100
+            # DVD downloads for the disc-remux CronJob (cluster/media/disc-remux.yaml),
+            # which turns each into an MKV of its feature and imports it into Radarr.
+            # Grab into it by hand (docs/media.md, "Disc remux").
+            [[disc]]
+            name = disc
+            order = 6
+            pp = ""
+            script = Default
+            dir = disc
             newzbin = ""
             priority = -100
 

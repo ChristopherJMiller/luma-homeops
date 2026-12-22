@@ -123,6 +123,12 @@
     },
     {
       "matchManagers": ["kubernetes"],
+      "matchPackageNames": ["ghcr.io/christopherjmiller/disc-remux"],
+      "automerge": false,
+      "description": "Our own tools image for the disc-remux CronJob (flake.nix disc-remux-image: ffmpeg, libdvdcss, lsdvd, python3). It writes to the SMR media volume and deletes job folders, and a new ffmpeg can change what a copy keeps. The workflow publishes a sha- tag per change and tests it on a synthetic DVD; re-pin cluster/media/disc-remux.yaml by hand after reading its run (docs/media.md, Disc remux)."
+    },
+    {
+      "matchManagers": ["kubernetes"],
       "matchPackageNames": ["ghcr.io/christopherjmiller/forgejo-runner"],
       "automerge": false,
       "description": "Our own Forgejo Actions runner (images/forgejo-runner, cluster/forgejo-runner). It runs every CI job for git.realliance.net in host mode, and every job can read the runner's connection tokens, so a new image is a change to the CI trust boundary. :automergeDigest would otherwise deploy a re-pushed sha- tag unseen (the workflow can be re-run on the same commit). Read the Dockerfile diff and the workflow's smoke test, then re-pin by hand."

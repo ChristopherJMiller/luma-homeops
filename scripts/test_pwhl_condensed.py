@@ -463,7 +463,10 @@ import shutil
 
 import yaml
 
-IMAGE = "ghcr.io/jauderho/yt-dlp:2026.11.23@sha256:21ac9f76b462ffa6221eb8bf97e8ef5e690a88a4f5d1c42b1bfc3427a17d97eb"
+# Pinned to a release tag AND its digest. Renovate moves both (its commits skip
+# pre-commit), so the shape is what's fixed, not the value: an exact string here
+# went stale at the first bump (2026-12-07) and failed every later edit nearby.
+IMAGE = re.compile(r"ghcr\.io/jauderho/yt-dlp:\d{4}\.\d{2}\.\d{2}(\.\d+)?@sha256:[0-9a-f]{64}")
 
 
 @functools.cache
@@ -484,7 +487,7 @@ def test_cronjob_shape():
     assert cj["spec"]["jobTemplate"]["spec"]["backoffLimit"] == 0  # a retry would re-download
     pod = cj["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     c = pod["containers"][0]
-    assert c["image"] == IMAGE
+    assert IMAGE.fullmatch(c["image"]), c["image"]
     assert c["command"] == ["python3", "/app/pwhl_condensed.py"]
     assert pod["securityContext"]["runAsUser"] == 1000 and pod["securityContext"]["runAsGroup"] == 1000
     assert "fsGroup" not in pod["securityContext"]  # never chown the 3 TB SMR volume

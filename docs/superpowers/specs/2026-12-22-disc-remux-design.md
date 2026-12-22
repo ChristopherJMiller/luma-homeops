@@ -1,0 +1,125 @@
+# disc-remux: DVD downloads into Radarr
+
+**Status:** built 2026-12-22. Step 1 (image, script, SABnzbd category) ships
+first. Step 2 pins the image CI publishes and enables the CronJob.
+**Runbook:** `docs/media.md`, "Disc remux".
+
+## Why
+
+Some things only exist on usenet as disc images. The trigger was the classic
+Baby Einstein DVDs (1997–2002), wanted for Chris's nieces. NZBGeek has dozens of
+them (`Baby.Einstein.Baby.Mozart.1998…NTSC.USA.DVD5-AndreMor`), but Radarr
+can't use them:
+
+- They're posted under **TV categories** (`TV/SD`, some named like episodes).
+  Radarr's indexer searches `2000` (Movies) only, by TMDB/IMDb id, so these
+  posts never appear: 0 releases for all four titles.
+- They're **raw discs** (VIDEO_TS or .iso). Radarr can't import a disc, and
+  Plex can't play one. TRaSH profiles leave DVD-R and BR-DISK out for that
+  reason.
+
+yt-dlp wasn't needed: the originals were on usenet all along.
+
+## Flow
+
+```
+grab (by hand) ──▶ SABnzbd category `disc` ──▶ /media/complete/disc/<job>/
+                                                        │
+             disc-remux CronJob, every 15 min, drains ◀─┘
+               1. find the disc: each VIDEO_TS folder's parent, each .iso
+               2. pick the feature: the longest title (lsdvd -Oy)
+               3. ffmpeg -f dvdvideo -title N … -c copy → <job>.mkv(.part)
+               4. check it: duration ≥ 90% of the title; the first 120 s decode
+               5. Radarr ManualImport (move) into the matched movie; confirm hasFile
+               6. delete the job folder and its SABnzbd history entry
+```
+
+The **queue is the folder.** SABnzbd unpacks into `_UNPACK_<name>` and renames
+it when done, so any folder without that prefix (or `_FAILED_`) is finished
+work. A disc copied in by hand is picked up the same way.
+
+## Decisions
+
+**In the cluster, not on meloetta.** A remux is a copy: ffmpeg moves MPEG-2 and
+AC3 packets into Matroska without re-encoding. The slow part is the write to
+the SMR volume, which costs the same wherever ffmpeg runs. Running it on
+meloetta would add two network hops for every gigabyte, give a workstation
+write access to `mm-media`, stop the pipeline whenever that machine is off,
+and take it out of GitOps. Meloetta makes sense once there's real CPU work
+(re-encoding, Blu-ray via MakeMKV), as a queue it pulls from.
+
+**A CronJob, not KEDA.** KEDA isn't installed, and a ScaledJob would also
+poll (every 30 s by default), so it would mainly cut latency from 15 minutes
+to seconds for a pipeline used a few times a year. That doesn't justify an
+operator. The script is already ScaledJob-shaped: it drains, exits,
+is idempotent, and relies on `concurrencyPolicy: Forbid` for exclusion, so
+switching later only replaces the trigger.
+
+**ffmpeg's `dvdvideo` demuxer**, not concatenated VOBs or dvdbackup. It reads an
+ISO or a folder directly, selects titles, plays the program chains in order,
+and keeps every audio track and the subtitle palettes. ffmpeg ≥ 7 has it when
+built with libdvdnav and libdvdread. The one transcode is DVD LPCM
+(`pcm_dvd`), which Matroska can't hold; it becomes FLAC, which is lossless.
+
+**Decryption: libdvdcss**, loaded by libdvdread (nixpkgs links it). These are
+1997–2008 discs, and CSS is an artifact of the format, not a protection anyone
+still relies on. Most usenet DVD posts are decrypted already, and libdvdcss
+handles the rest. CI asserts libdvdcss is in the image. A disc that didn't
+decrypt copies without error but decodes as garbage, so step 4's decode check
+is what catches it.
+
+**The feature is the longest title ≥ 5 min.** If two titles are within 2% of
+each other (a "play all", or full-screen and wide-screen copies), the lower
+number wins. If three or more are, it stops for a person. That pattern is
+fake-title copy protection (Disney's X-Project), where a guess would pick a
+scrambled title. The person writes the right number to `.disc-remux-title`.
+
+**Which movie.** In order: a TMDB id (`.disc-remux-tmdb`, or `{tmdb-<id>}` in the
+job name, set at grab time), then the Radarr queue entry whose downloadId is
+the SABnzbd nzo_id (step 2's Radarr-grabbed discs), then Radarr's own title
+parse. It never adds a movie: one that isn't in Radarr is a request that
+hasn't been made yet.
+
+**Quality: DVD.** Radarr reads the remux as Unknown or DVD-R. The job imports
+it as `DVD`. The movie stays on its HD-1080p profile, so if a real HD
+release ever shows up, Radarr upgrades it.
+
+**Failures stop once.** A job a person has to fix gets `.disc-remux-failed`
+(JSON: when, why) and is skipped from then on. That run fails, so
+`KubeJobFailed` alerts once and clears after 18 h (`ttlSecondsAfterFinished`). A
+service that's down (Radarr, SABnzbd) or a full disk is not the job's fault: no
+marker, retry next run.
+
+**SMR.** At most 2 copies per run (`DISC_MAX_PER_RUN`), one at a time. The
+copy is written next to the disc on the same volume, and Radarr's move is a
+rename. Free space must exceed the disc's size plus 2 GiB.
+
+**SABnzbd: `iso` comes off `unwanted_extensions`.** That list (SABnzbd's stock
+one, `action_on_unwanted_extensions = 2`, abort) is global. With `iso` on it,
+every disc post containing an ISO would be aborted mid-download, whatever its
+category. The list exists to stop Windows-executable payloads in fake
+releases. Nothing here mounts or opens an ISO, so the remaining risk is
+bandwidth: a fake movie release that is an ISO now downloads in full, and
+Radarr then fails to import it. Everything else on the list stays.
+
+**The image is the flake's** (`disc-remux-image`), with the script in a
+ConfigMap, the same split as `pwhl-condensed`. A script change ships through
+Argo with no new image. The image changes only when nixpkgs does, and its pin
+moves by hand (sharp edge 6; the Renovate rule never automerges).
+
+## Not built (yet)
+
+- **Radarr grabbing discs itself.** A `disc` Radarr tag, a second SABnzbd
+  download client limited to that tag with category `disc`, and a
+  Recyclarr-managed `Disc` profile that allows DVD-R. The reconciler in
+  `helm-mega-media` manages exactly one download client per arr, so this is
+  a chart feature first. It also wouldn't have found Baby Einstein, which is
+  posted under TV categories that Radarr doesn't search. Worth it if hand grabs
+  become routine.
+- **Blu-ray (BR-DISK).** Needs playlist selection (MakeMKV or a BD-aware
+  tool). The script refuses a job with no VIDEO_TS or .iso.
+- **Re-encoding** (deinterlace, smaller files). Plex direct-plays MPEG-2 on
+  most clients, and an SD transcode is cheap. This is the step that would earn
+  a meloetta queue.
+- **Ombi "couldn't find it" signal.** A separate digest of approved requests
+  that are still missing after N days.

@@ -59,6 +59,18 @@ repos:
         entry: python -m pytest -q -p no:cacheprovider scripts/test_pwhl_condensed.py
         pass_filenames: false
         files: ^(cluster/media/pwhl-condensed.*|cluster/media/kustomization\.yaml|scripts/test_pwhl_condensed\.py)$
+      # DVD downloads into Radarr: the script's choices (feature title, movie
+      # match, import, cleanup inside the queue folder only), the CronJob's fixed
+      # values and SABnzbd's disc category
+      # (docs/superpowers/specs/2026-12-22-disc-remux-design.md). The tests that
+      # author a real DVD skip here (no ffmpeg in the dev shell); CI's image job
+      # runs them against the image's own ffmpeg.
+      - id: disc-remux
+        name: disc-remux script, CronJob and SABnzbd category tests
+        language: system
+        entry: python -m pytest -q -p no:cacheprovider scripts/test_disc_remux.py
+        pass_filenames: false
+        files: ^(cluster/media/disc-remux.*|cluster/media/kustomization\.yaml|cluster/applications/mega-media-release\.yaml|scripts/test_disc_remux\.py)$
       # Realliance Pages' fixed values: the git-pages 0.10.1 pin and config (128 MB
       # cap, proxy not caddy, header allowlist), pod hardening for PodSecurity
       # restricted, the relay's env, monitors and alerts, Renovate rules, and the

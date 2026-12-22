@@ -1,0 +1,105 @@
+---
+name: disc-remux image
+
+# Tools image for the disc-remux CronJob (cluster/media/disc-remux.yaml), built
+# from flake.nix `disc-remux-image`: a headless ffmpeg with the dvdvideo
+# demuxer, libdvdread with libdvdcss, lsdvd and python3. The script is a
+# ConfigMap, not part of the image; it is tested here against the image's own
+# ffmpeg because the image is what it runs with.
+# Tags :sha-<short> (immutable, what the CronJob pins) and, from main, :latest.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - flake.nix
+      - flake.lock
+      - cluster/media/disc-remux/**
+      - scripts/test_disc_remux.py
+      - .github/workflows/disc-remux-image.yml
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - cluster/media/disc-remux/**
+      - scripts/test_disc_remux.py
+      - .github/workflows/disc-remux-image.yml
+  workflow_dispatch:
+
+concurrency:
+  group: disc-remux-image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/christopherjmiller/disc-remux
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/nix-installer-action@v20
+
+      - name: Build the image stream script
+        run: nix build .#disc-remux-image --print-build-logs
+
+      # Decryption is libdvdread loading libdvdcss; without it an encrypted
+      # disc copies as noise and only the decode check catches it.
+      - name: Verify libdvdcss is in the image
+        run: nix-store -qR ./result | grep -- '-libdvdcss-'
+
+      # The script's tests, integration ones included, with the exact ffmpeg
+      # and lsdvd the image carries. DISC_REMUX_REQUIRE_TOOLS turns a skipped
+      # integration test into a failure.
+      - name: Test the script against the image's tools
+        run: |
+          nix build .#disc-remux-check -o check
+          PATH="$PWD/check/bin:$PATH" DISC_REMUX_REQUIRE_TOOLS=1 \
+            python -m pytest -q -p no:cacheprovider -rs scripts/test_disc_remux.py
+
+      - name: Load into the local daemon
+        run: ./result | docker load
+
+      # The image itself, as the CronJob runs it: uid 1000, read-only root,
+      # the script mounted at /app. A synthetic disc, authored with the check
+      # environment's dvdauthor, must come out as an MKV of its feature.
+      - name: Smoke-test the image on a synthetic DVD
+        run: |
+          set -eux
+          mkdir -p fixture
+          export PATH="$PWD/check/bin:$PATH" VIDEO_FORMAT=NTSC
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=720x480:rate=30000/1001:duration=360 \
+            -f lavfi -i sine=frequency=440:duration=360 -target ntsc-dvd -b:v 400k -aspect 4:3 fixture/feature.mpg
+          dvdauthor -o fixture/dvd -t fixture/feature.mpg
+          dvdauthor -o fixture/dvd -T
+          genisoimage -quiet -dvd-video -V SMOKE -o fixture/disc.iso fixture/dvd
+          chmod -R a+rwX fixture
+          docker run --rm --read-only --tmpfs /tmp --user 1000:1000 \
+            -v "$PWD/fixture:/work" -v "$PWD/cluster/media/disc-remux:/app:ro" \
+            "${IMAGE}:latest" python3 /app/disc_remux.py remux /work/disc.iso /work/out.mkv
+          docker run --rm --user 1000:1000 -v "$PWD/fixture:/work:ro" "${IMAGE}:latest" \
+            ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /work/out.mkv \
+            | awk '{ if ($1 < 350) { print "short copy: " $1; exit 1 } else print "duration " $1 }'
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag and push
+        if: github.event_name != 'pull_request'
+        run: |
+          set -eux
+          short="sha-$(git rev-parse --short HEAD)"
+          docker tag "${IMAGE}:latest" "${IMAGE}:${short}"
+          docker push "${IMAGE}:${short}"
+          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then docker push "${IMAGE}:latest"; fi
+          docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${short}"

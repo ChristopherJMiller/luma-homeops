@@ -1,0 +1,545 @@
+"""Turn DVD disc downloads into MKV files and import them into Radarr.
+
+SABnzbd's `disc` category puts finished downloads in /media/complete/disc/.
+Each run of the `disc-remux` CronJob drains that folder. For every finished
+job it finds the disc (a VIDEO_TS folder or an .iso), picks the feature (the
+longest title), and copies it into an MKV with ffmpeg's dvdvideo demuxer,
+without re-encoding. libdvdread has libdvdcss, so CSS-encrypted discs
+decrypt. The job then checks the result, imports it into the matching
+Radarr movie and deletes the disc files.
+
+A job it cannot finish gets a `.disc-remux-failed` file that says why, and
+later runs skip it. Delete that file to try again. Two override files in a
+job's folder fix the usual reasons:
+
+  .disc-remux-tmdb   the movie's TMDB id (or put {tmdb-<id>} in the job name)
+  .disc-remux-title  the DVD title number to use instead of the longest
+
+Design: docs/superpowers/specs/2026-12-22-disc-remux-design.md. Runbook:
+docs/media.md, "Disc remux". Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path("/media/complete/disc")
+FAILED_MARKER = ".disc-remux-failed"
+TMDB_OVERRIDE = ".disc-remux-tmdb"
+TITLE_OVERRIDE = ".disc-remux-title"
+VIDEO_EXTENSIONS = {".mkv", ".mp4", ".m4v", ".avi"}
+
+# A DVD's feature is at least this long; shorter titles are menus, trailers,
+# FBI warnings and extras. Baby Einstein features run about 30 minutes.
+MIN_FEATURE_SECONDS = 300
+# Titles within 2% of the longest count as "the same length". Two of those
+# is normal (a "play all" next to the feature, or full-screen and wide-screen
+# copies) and the lower number wins. Three or more looks like fake-title copy
+# protection (Disney's X-Project), where guessing picks a scrambled title, so
+# a person chooses with .disc-remux-title.
+NEAR_LONGEST = 0.98
+AMBIGUOUS_AT = 3
+# The copy must keep at least this share of the title's length, and decoding
+# its opening minutes must not produce more errors than this: a disc that did
+# not decrypt plays as garbage, and the decoder says so.
+MIN_DURATION_RATIO = 0.90
+CHECK_SECONDS = 120
+MAX_DECODE_ERRORS = 25
+# Room to leave on the media volume beyond the size of the disc itself.
+FREE_MARGIN = 2 * 1024**3
+COMMAND_TIMEOUT = 15 * 60
+
+_TMDB_IN_NAME = re.compile(r"\{tmdb(?:id)?-(\d+)\}", re.IGNORECASE)
+_SKIP_PREFIXES = ("_UNPACK_", "_FAILED_", ".")
+
+
+def log(*parts: object) -> None:
+    print(*parts, flush=True)
+
+
+class Transient(Exception):
+    """A service did not answer. Retry next run; do not mark the job failed."""
+
+
+class NeedsAttention(Exception):
+    """Something a person has to look at. Mark the job failed with this reason."""
+
+
+# --- Finding the disc and the feature -------------------------------------
+
+
+@dataclass(frozen=True)
+class Title:
+    number: int
+    seconds: float
+
+
+@dataclass(frozen=True)
+class Choice:
+    source: Path
+    title: Title
+
+
+def job_dirs(root: Path) -> list[Path]:
+    """Finished SABnzbd jobs in the queue folder, oldest first.
+
+    SABnzbd unpacks into _UNPACK_<name> and renames the folder when it is
+    done, so a folder without that prefix is complete. _FAILED_ jobs never
+    finished downloading.
+    """
+    if not root.is_dir():
+        return []
+    jobs = [p for p in root.iterdir() if p.is_dir() and not p.name.startswith(_SKIP_PREFIXES)]
+    return sorted(jobs, key=lambda p: (p.stat().st_mtime, p.name))
+
+
+def find_sources(job: Path) -> list[Path]:
+    """Every disc in a job: the folder holding each VIDEO_TS, and each .iso."""
+    sources: set[Path] = set()
+    for path in job.rglob("*"):
+        if path.is_dir() and path.name.upper() == "VIDEO_TS":
+            sources.add(path.parent)
+        elif path.is_file() and path.suffix.lower() == ".iso":
+            sources.add(path)
+    return sorted(sources)
+
+
+def find_videos(job: Path) -> list[Path]:
+    """Video files already in the job (a normal release, or our own output)."""
+    return sorted(
+        p for p in job.rglob("*")
+        if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS and "sample" not in p.name.lower()
+    )
+
+
+def parse_lsdvd(text: str) -> list[Title]:
+    """`lsdvd -Oy` prints a Python literal: `lsdvd = {...}`."""
+    _, _, literal = text.partition("=")
+    data = ast.literal_eval(literal.strip())
+    return [Title(int(t["ix"]), float(t["length"])) for t in data.get("track", [])]
+
+
+def list_titles(source: Path, run=subprocess.run) -> list[Title]:
+    proc = run(["lsdvd", "-Oy", str(source)], capture_output=True, text=True)
+    try:
+        titles = parse_lsdvd(proc.stdout)
+    except (SyntaxError, ValueError, KeyError, TypeError):
+        titles = []
+    if not titles:
+        raise NeedsAttention(f"lsdvd could not read {source.name}: {proc.stderr.strip()[-300:] or proc.returncode}")
+    return titles
+
+
+def choose(candidates: dict[Path, list[Title]], override: int | None = None) -> Choice:
+    """Pick the feature across every disc in the job."""
+    if override is not None:
+        if len(candidates) != 1:
+            raise NeedsAttention(f"{TITLE_OVERRIDE} needs exactly one disc in the job, found {len(candidates)}")
+        source, titles = next(iter(candidates.items()))
+        for title in titles:
+            if title.number == override:
+                return Choice(source, title)
+        raise NeedsAttention(f"{TITLE_OVERRIDE} names title {override}, which the disc does not have")
+
+    pool = [
+        Choice(source, title)
+        for source, titles in candidates.items()
+        for title in titles
+        if title.seconds >= MIN_FEATURE_SECONDS
+    ]
+    if not pool:
+        raise NeedsAttention(f"no title is longer than {MIN_FEATURE_SECONDS // 60} minutes")
+    longest = max(c.title.seconds for c in pool)
+    near = [c for c in pool if c.title.seconds >= longest * NEAR_LONGEST]
+    if len(near) >= AMBIGUOUS_AT:
+        listing = ", ".join(f"{c.source.name}#{c.title.number} {c.title.seconds:.0f}s" for c in near)
+        raise NeedsAttention(f"{len(near)} titles share the longest length ({listing}); choose one with {TITLE_OVERRIDE}")
+    return min(near, key=lambda c: (str(c.source), c.title.number))
+
+
+# --- Copying the title -----------------------------------------------------
+
+
+def probe_streams(source: Path, title: int, run=subprocess.run) -> list[dict]:
+    proc = run(
+        ["ffprobe", "-hide_banner", "-loglevel", "error", "-f", "dvdvideo", "-title", str(title),
+         "-i", str(source), "-show_streams", "-of", "json"],
+        capture_output=True, text=True,
+    )
+    if proc.returncode != 0:
+        raise NeedsAttention(f"ffprobe could not open title {title}: {proc.stderr.strip()[-300:]}")
+    return json.loads(proc.stdout).get("streams", [])
+
+
+def remux_command(source: Path, title: int, streams: list[dict], out: Path) -> list[str]:
+    """ffmpeg arguments that copy one title into Matroska.
+
+    Video, every audio track and every subtitle track are copied as they are.
+    The one exception is DVD LPCM audio (pcm_dvd), which Matroska cannot
+    hold; it becomes FLAC, which is lossless.
+    """
+    cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "warning", "-y",
+           "-f", "dvdvideo", "-title", str(title), "-i", str(source), "-map", "0:v:0"]
+    codecs: list[str] = []
+    audio = 0
+    for stream in streams:
+        kind = stream.get("codec_type")
+        if kind not in ("audio", "subtitle"):
+            continue
+        cmd += ["-map", f"0:{stream['index']}"]
+        if kind == "audio":
+            if stream.get("codec_name") == "pcm_dvd":
+                codecs += [f"-c:a:{audio}", "flac"]
+            audio += 1
+    return cmd + ["-c", "copy", *codecs, "-max_muxing_queue_size", "4096", "-f", "matroska", str(out)]
+
+
+def duration(path: Path, run=subprocess.run) -> float:
+    proc = run(["ffprobe", "-hide_banner", "-loglevel", "error", "-show_entries", "format=duration",
+                "-of", "default=nw=1:nk=1", str(path)], capture_output=True, text=True)
+    try:
+        return float(proc.stdout.strip())
+    except ValueError:
+        return 0.0
+
+
+def verify(out: Path, expected: float, run=subprocess.run) -> None:
+    """Fail if the copy is short or does not decode (encrypted or damaged)."""
+    got = duration(out, run)
+    if got < expected * MIN_DURATION_RATIO:
+        raise NeedsAttention(f"the copy runs {got:.0f}s but the title is {expected:.0f}s")
+    proc = run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-t", str(CHECK_SECONDS),
+                "-i", str(out), "-map", "0:v:0", "-f", "null", "-"], capture_output=True, text=True)
+    errors = [line for line in proc.stderr.splitlines() if line.strip()]
+    if proc.returncode != 0 or len(errors) > MAX_DECODE_ERRORS:
+        raise NeedsAttention(
+            f"the copy does not decode cleanly ({len(errors)} errors in {CHECK_SECONDS}s): the disc may "
+            f"still be encrypted or damaged. First error: {errors[0] if errors else proc.returncode}"
+        )
+
+
+def size_of(source: Path) -> int:
+    if source.is_file():
+        return source.stat().st_size
+    return sum(p.stat().st_size for p in source.rglob("*") if p.is_file())
+
+
+def remux(choice: Choice, out: Path, run=subprocess.run, free=shutil.disk_usage) -> Path:
+    """Copy the chosen title to `out`, through a .part file, and check it."""
+    need = size_of(choice.source) + FREE_MARGIN
+    have = free(out.parent).free
+    if have < need:
+        raise Transient(f"only {have / 1024**3:.1f} GiB free, need {need / 1024**3:.1f} GiB")
+    part = out.with_name(out.name + ".part")
+    streams = probe_streams(choice.source, choice.title.number, run)
+    cmd = remux_command(choice.source, choice.title.number, streams, part)
+    log("  ffmpeg:", " ".join(cmd[cmd.index("-title"):cmd.index("-title") + 4]))
+    started = time.monotonic()
+    proc = run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        part.unlink(missing_ok=True)
+        raise NeedsAttention(f"ffmpeg failed: {proc.stderr.strip()[-400:]}")
+    try:
+        verify(part, choice.title.seconds, run)
+    except NeedsAttention:
+        part.unlink(missing_ok=True)
+        raise
+    part.rename(out)
+    log(f"  copied title {choice.title.number} ({choice.title.seconds / 60:.1f} min) in "
+        f"{time.monotonic() - started:.0f}s, {out.stat().st_size / 1024**3:.2f} GiB")
+    return out
+
+
+# --- Services --------------------------------------------------------------
+
+
+class Api:
+    def __init__(self, base: str, key: str, opener=urllib.request.urlopen):
+        self.base = base.rstrip("/")
+        self.key = key
+        self.opener = opener
+
+    def request(self, path: str, params: dict | None = None, body: dict | None = None, method: str | None = None):
+        url = self.base + path
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method or ("POST" if data else "GET"))
+        req.add_header("Accept", "application/json")
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        self.authorize(req)
+        try:
+            with self.opener(req, timeout=60) as resp:
+                raw = resp.read()
+        except urllib.error.HTTPError as err:
+            if err.code >= 500:
+                raise Transient(f"{self.base}{path}: HTTP {err.code}") from err
+            raise NeedsAttention(f"{self.base}{path}: HTTP {err.code} {err.read()[:200]!r}") from err
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as err:
+            raise Transient(f"{self.base}{path}: {err}") from err
+        return json.loads(raw) if raw else None
+
+    def authorize(self, req: urllib.request.Request) -> None:
+        req.add_header("X-Api-Key", self.key)
+
+
+class Sab(Api):
+    def authorize(self, req: urllib.request.Request) -> None:
+        pass  # SABnzbd takes the key as a query parameter
+
+    def call(self, **params):
+        return self.request("/api", {**params, "apikey": self.key, "output": "json"})
+
+    def history_ids(self, category: str) -> dict[str, str]:
+        """Completed job folder -> nzo_id, so a job's history entry can go when it does."""
+        slots = (self.call(mode="history", category=category, limit=500) or {}).get("history", {}).get("slots", [])
+        return {os.path.normpath(s["storage"]): s["nzo_id"] for s in slots if s.get("storage")}
+
+    def delete_history(self, nzo_id: str) -> None:
+        self.call(mode="history", name="delete", value=nzo_id)
+
+
+class Radarr(Api):
+    def movie_id(self, job: Path, nzo_id: str | None) -> tuple[int, str]:
+        """Which Radarr movie a job belongs to, and how that was decided."""
+        tmdb = tmdb_for(job)
+        if tmdb:
+            found = self.request("/api/v3/movie", {"tmdbId": tmdb})
+            if not found:
+                raise NeedsAttention(f"TMDB {tmdb} is not in Radarr; add the movie first")
+            return found[0]["id"], f"tmdb {tmdb}"
+        if nzo_id:
+            queue = self.request("/api/v3/queue", {"pageSize": 1000}) or {}
+            for record in queue.get("records", []):
+                if record.get("downloadId", "").lower() == nzo_id.lower() and record.get("movieId"):
+                    return record["movieId"], "radarr queue"
+        parsed = self.request("/api/v3/parse", {"title": job.name}) or {}
+        if (parsed.get("movie") or {}).get("id"):
+            return parsed["movie"]["id"], "title match"
+        raise NeedsAttention(
+            f"cannot tell which movie this is; write its TMDB id to {TMDB_OVERRIDE} (or add {{tmdb-<id>}} to the name)"
+        )
+
+    def dvd_quality(self) -> dict:
+        for definition in self.request("/api/v3/qualitydefinition"):
+            if definition["quality"]["name"] == "DVD":
+                return definition["quality"]
+        raise NeedsAttention("Radarr has no DVD quality")
+
+    def import_file(self, movie_id: int, video: Path, download_id: str | None, sleep=time.sleep) -> None:
+        """Move one file into the movie through Radarr's manual import, and confirm it landed."""
+        if not video.exists() and self.request(f"/api/v3/movie/{movie_id}").get("hasFile"):
+            return  # Radarr imported it on its own (a download Radarr grabbed and tracks)
+        candidates = self.request(
+            "/api/v3/manualimport",
+            {"folder": str(video.parent), "movieId": movie_id, "filterExistingFiles": "false"},
+        ) or []
+        item = next((c for c in candidates if os.path.normpath(c.get("path", "")) == os.path.normpath(str(video))), None)
+        if item is None:
+            raise NeedsAttention(f"Radarr does not see {video.name} as importable")
+        quality = item.get("quality") or {"revision": {"version": 1, "real": 0, "isRepack": False}}
+        if (quality.get("quality") or {}).get("name") in (None, "Unknown", "DVD-R", "BR-DISK"):
+            quality = {**quality, "quality": self.dvd_quality()}
+        languages = item.get("languages") or []
+        if not languages or all(lang.get("name") == "Unknown" for lang in languages):
+            original = self.request(f"/api/v3/movie/{movie_id}").get("originalLanguage")
+            languages = [original] if original else []
+        command = self.request("/api/v3/command", body={
+            "name": "ManualImport",
+            "importMode": "move",
+            "files": [{
+                "path": str(video),
+                "folderName": video.parent.name,
+                "movieId": movie_id,
+                "quality": quality,
+                "languages": languages,
+                "releaseGroup": item.get("releaseGroup") or "",
+                "downloadId": download_id or "",
+                "indexerFlags": 0,
+            }],
+        })
+        deadline = time.monotonic() + COMMAND_TIMEOUT
+        status = command.get("status")
+        while status not in ("completed", "failed", "aborted", "cancelled"):
+            if time.monotonic() > deadline:
+                raise Transient(f"Radarr's import has not finished after {COMMAND_TIMEOUT // 60} min")
+            sleep(5)
+            status = self.request(f"/api/v3/command/{command['id']}").get("status")
+        # Radarr may import the file itself first (a Radarr-tracked download);
+        # either way, the movie must now have a file and ours must be gone.
+        movie = self.request(f"/api/v3/movie/{movie_id}")
+        if not movie.get("hasFile") or video.exists():
+            raise NeedsAttention(f"Radarr's import ended '{status}' but the movie has no file from this job")
+
+
+def tmdb_for(job: Path) -> str | None:
+    override = job / TMDB_OVERRIDE
+    if override.is_file():
+        value = override.read_text().strip()
+        if value.isdigit():
+            return value
+        raise NeedsAttention(f"{TMDB_OVERRIDE} must hold a number, not {value[:40]!r}")
+    match = _TMDB_IN_NAME.search(job.name)
+    return match.group(1) if match else None
+
+
+def title_override(job: Path) -> int | None:
+    override = job / TITLE_OVERRIDE
+    if not override.is_file():
+        return None
+    value = override.read_text().strip()
+    if not value.isdigit():
+        raise NeedsAttention(f"{TITLE_OVERRIDE} must hold a title number, not {value[:40]!r}")
+    return int(value)
+
+
+# --- The drain -------------------------------------------------------------
+
+
+def remove_job(job: Path, root: Path) -> None:
+    """Delete a finished job's folder, and nothing outside the queue folder."""
+    if not job.exists():
+        return  # Radarr or SABnzbd already removed it
+    real_root = root.resolve()
+    real = job.resolve()
+    if real == real_root or real_root not in real.parents:
+        raise NeedsAttention(f"refusing to delete {real}: not inside {real_root}")
+    shutil.rmtree(real)
+
+
+def mark_failed(job: Path, reason: str) -> None:
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    (job / FAILED_MARKER).write_text(json.dumps({"at": stamp, "reason": reason}, indent=2) + "\n")
+
+
+def process(job: Path, root: Path, radarr: Radarr, sab: Sab | None, history: dict[str, str],
+            dry_run: bool = False, run=subprocess.run, free=shutil.disk_usage) -> str:
+    """One job, start to finish. Returns what happened: imported, planned or remuxed."""
+    nzo_id = history.get(os.path.normpath(str(job)))
+    movie_id, how = radarr.movie_id(job, nzo_id)
+    log(f"  movie {movie_id} ({how})")
+    output = job / f"{job.name}.mkv"
+    videos = find_videos(job)
+    if output in videos:
+        video = output  # copied on an earlier run that stopped before the import
+        log("  resuming the import of an earlier copy")
+    elif (sources := find_sources(job)):
+        override = title_override(job)
+        candidates = {source: list_titles(source, run) for source in sources}
+        choice = choose(candidates, override)
+        log(f"  disc {choice.source.relative_to(job) if choice.source != job else '.'}: title "
+            f"{choice.title.number} of {len(candidates[choice.source])}, {choice.title.seconds / 60:.1f} min")
+        if dry_run:
+            return "planned"
+        video = remux(choice, output, run, free)
+    elif len(videos) == 1:
+        video = videos[0]  # not a disc after all: import the file as it is
+        log(f"  no disc, one video: {video.name}")
+    else:
+        raise NeedsAttention(f"no VIDEO_TS or .iso, and {len(videos)} video files")
+    if dry_run:
+        return "planned"
+    radarr.import_file(movie_id, video, nzo_id)
+    remove_job(job, root)
+    if sab and nzo_id:
+        try:
+            sab.delete_history(nzo_id)
+        except (Transient, NeedsAttention) as err:
+            log(f"  could not clear the SABnzbd history entry: {err}")
+    return "imported"
+
+
+def drain(root: Path, radarr: Radarr, sab: Sab | None, category: str, max_remux: int,
+          dry_run: bool = False, run=subprocess.run, free=shutil.disk_usage) -> int:
+    jobs = job_dirs(root)
+    waiting = [j for j in jobs if not (j / FAILED_MARKER).exists()]
+    for job in jobs:
+        if (job / FAILED_MARKER).exists():
+            log(f"needs attention: {job.name} (see {FAILED_MARKER})")
+    if not waiting:
+        log(f"nothing to do in {root}")
+        return 0
+    history: dict[str, str] = {}
+    if sab:
+        try:
+            history = sab.history_ids(category)
+        except (Transient, NeedsAttention) as err:
+            log(f"SABnzbd history unavailable, continuing without it: {err}")
+    failed = retry = remuxed = 0
+    for job in waiting:
+        if remuxed >= max_remux:
+            log(f"stopping after {max_remux} copies; the next run continues")
+            break
+        log(f"job: {job.name}")
+        will_copy = not (job / f"{job.name}.mkv").exists() and bool(find_sources(job))
+        try:
+            outcome = process(job, root, radarr, sab, history, dry_run, run, free)
+            log(f"  {outcome}")
+            remuxed += will_copy and outcome != "planned"
+        except NeedsAttention as err:
+            failed += 1
+            log(f"  FAILED: {err}")
+            if not dry_run:
+                mark_failed(job, str(err))
+        except Transient as err:
+            retry += 1
+            log(f"  will retry next run: {err}")
+    log(f"done: {failed} failed, {retry} to retry")
+    return 1 if failed or retry else 0
+
+
+def main(argv: list[str] | None = None, environ=os.environ) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command")
+    run_p = sub.add_parser("run", help="drain the queue folder (the CronJob's command)")
+    run_p.add_argument("--root", type=Path, default=ROOT)
+    run_p.add_argument("--dry-run", action="store_true", help="report the plan; copy, import and delete nothing")
+    run_p.add_argument("--max", type=int, default=int(environ.get("DISC_MAX_PER_RUN", "2")),
+                       help="copies per run, which bounds each run's writes to the SMR disks")
+    probe_p = sub.add_parser("probe", help="list a disc's titles and the one the job would choose")
+    probe_p.add_argument("source", type=Path)
+    remux_p = sub.add_parser("remux", help="copy one disc's feature to an MKV, without Radarr")
+    remux_p.add_argument("source", type=Path)
+    remux_p.add_argument("out", type=Path)
+    remux_p.add_argument("--title", type=int)
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "probe":
+            titles = list_titles(args.source)
+            for t in titles:
+                log(f"title {t.number:2d}  {t.seconds / 60:6.1f} min")
+            log("choice:", choose({args.source: titles}).title.number)
+            return 0
+        if args.command == "remux":
+            choice = choose({args.source: list_titles(args.source)}, args.title)
+            remux(choice, args.out)
+            return 0
+    except (NeedsAttention, Transient) as err:
+        log(f"error: {err}")
+        return 1
+
+    radarr = Radarr(environ["RADARR_URL"], environ["RADARR_API_KEY"])
+    sab = Sab(environ["SAB_URL"], environ["SAB_API_KEY"]) if environ.get("SAB_API_KEY") else None
+    root = getattr(args, "root", ROOT)
+    return drain(root, radarr, sab, environ.get("SAB_CATEGORY", "disc"),
+                 getattr(args, "max", 2), getattr(args, "dry_run", False))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

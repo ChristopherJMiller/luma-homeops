@@ -170,6 +170,85 @@ has been transient (2026-12-14); the next night retries the video.
   YouTube changes break listing or downloads, a newer image is the usual fix.
 - Design: `docs/superpowers/specs/2026-12-05-pwhl-condensed-games-design.md`.
 
+## Disc remux (DVD downloads into Radarr)
+
+For films that only exist on usenet as DVD discs (VIDEO_TS folders or .iso),
+such as the Baby Einstein DVDs. Radarr can't find or import these, so they're
+grabbed by hand into SABnzbd's **`disc`** category. The `disc-remux` CronJob
+(`cluster/media/disc-remux.yaml`, every 15 min) then drains
+`/media/complete/disc/`:
+
+1. It picks each disc's feature, the longest title.
+2. It copies that title into an MKV without re-encoding, decrypting CSS with
+   libdvdcss.
+3. It checks the copy decodes.
+4. It imports the MKV into the movie in Radarr as `DVD` quality.
+5. It deletes the disc files.
+
+Design: `docs/superpowers/specs/2026-12-22-disc-remux-design.md`.
+
+**Grabbing.** The movie must already be in Radarr. Search NZBGeek in Prowlarr
+(these posts are often under TV categories). Prefer `NTSC.USA` and the
+smallest `DVD5` that's the whole film. Send it to SABnzbd with category `disc`
+and put the movie's TMDB id in the job name as `{tmdb-<id>}`, for example
+`Baby Einstein Baby Mozart {tmdb-46843}`. The id is on the movie's Radarr page
+and in `GET /api/v3/movie`. To add it by API, the NZB URL is Prowlarr's
+`downloadUrl` from `/api/v1/search`:
+
+```sh
+curl -s "http://mm-sabnzbd.media.svc.cluster.local:8080/api?mode=addurl&cat=disc&apikey=$SAB_KEY" \
+  --data-urlencode "name=$PROWLARR_DOWNLOAD_URL" --data-urlencode "nzbname=<title> {tmdb-<id>}"
+```
+
+A job with no id still works if Radarr's title parse matches it, and a
+Radarr-tracked download (`downloadId` = nzo_id) needs none.
+
+**When a job stops.** It gets `<job>/.disc-remux-failed` (JSON with the reason).
+That run fails, so `KubeJobFailed` fires once, and later runs skip the job.
+List what's waiting:
+
+```sh
+kubectl -n media exec deploy/mm-sabnzbd -c sabnzbd -- sh -c \
+  'for f in /media/complete/disc/*/.disc-remux-failed; do echo "$f"; cat "$f"; done'
+```
+
+Fix the cause, delete the marker, and the next run retries. The usual fixes:
+- **Wrong or unknown movie:** write the TMDB id to `<job>/.disc-remux-tmdb`.
+  Don't rename the folder, because SABnzbd's history points at it.
+- **"N titles share the longest length":** this is fake-title copy
+  protection. The reason lists those titles and their lengths. Write the right
+  number to `<job>/.disc-remux-title`, trying the lowest first. To look before
+  choosing, run a copy of the CronJob with the `probe` command:
+  ```sh
+  kubectl -n media create job --from=cronjob/disc-remux disc-probe --dry-run=client -o yaml \
+    | yq '.spec.template.spec.containers[0].command = ["python3", "/app/disc_remux.py", "probe", "/media/complete/disc/<job>/<disc>"]' \
+    | kubectl apply -f - && kubectl -n media logs -f job/disc-probe
+  ```
+- **"does not decode cleanly":** the disc didn't decrypt, or the download is
+  damaged. Grab another post.
+
+**Run it now / see the plan:**
+```sh
+kubectl -n media create job --from=cronjob/disc-remux disc-remux-manual
+# the plan only: finds, chooses and matches, but copies, imports and deletes nothing
+kubectl -n media create job --from=cronjob/disc-remux disc-plan --dry-run=client -o yaml \
+  | yq '.spec.template.spec.containers[0].command += ["--dry-run"]' | kubectl apply -f -
+```
+
+**Limits.** Each run makes at most 2 copies (`DISC_MAX_PER_RUN`), one at a
+time. That bounds the SMR writes, and the next run continues the queue.
+Blu-ray discs aren't handled (no VIDEO_TS or .iso, so the job stops for a
+person).
+
+**SABnzbd's `unwanted_extensions` no longer includes `iso`.** The list is
+global, and with `iso` on it every disc post was aborted mid-download. Don't
+put it back without moving disc grabs elsewhere.
+
+**The image** is `flake.nix` `disc-remux-image`, built and tested by
+`.github/workflows/disc-remux-image.yml`. The script is a ConfigMap and ships
+with Argo. A nixpkgs bump publishes a new `sha-` tag. Re-pin
+`cluster/media/disc-remux.yaml` by hand after its run passes (sharp edge 6).
+
 ## spelunkr-iptv (Live TV tuner)
 
 `cluster/media/spelunkr-iptv.yaml`, in the `media` Argo app. It acts as an

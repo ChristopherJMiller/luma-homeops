@@ -27,12 +27,18 @@ resources:
   - mediadav.yaml
   - spelunkr-iptv.yaml
   - pwhl-condensed.yaml
+  # Off until CI has published its image and the pin in disc-remux.yaml is real
+  # (docs/media.md, "Disc remux"); the script ConfigMap below is inert alone.
+  # - disc-remux.yaml
 # The hash suffix gives each script change a new ConfigMap name, so the
 # CronJob's next run picks it up.
 configMapGenerator:
   - name: pwhl-condensed-script
     files:
       - pwhl_condensed.py=pwhl-condensed/pwhl_condensed.py
+  - name: disc-remux-script
+    files:
+      - disc_remux.py=disc-remux/disc_remux.py
 patches:
   - target: {kind: SealedSecret, name: patroni-restapi}
     patch: |- # fail-closed dependency of every Spilo pod (D7): never prune it

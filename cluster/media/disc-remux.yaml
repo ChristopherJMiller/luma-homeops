@@ -1,0 +1,119 @@
+---
+# Drains SABnzbd's `disc` category every 15 minutes: each finished DVD download
+# (a VIDEO_TS folder or an .iso) becomes an MKV of its feature, copied without
+# re-encoding and decrypted where the disc is CSS-encrypted, and is imported
+# into its Radarr movie. Script: disc-remux/disc_remux.py (tests:
+# scripts/test_disc_remux.py). Spec:
+# docs/superpowers/specs/2026-12-22-disc-remux-design.md. Runbook: docs/media.md,
+# "Disc remux".
+#
+# mm-media is RWO, so podAffinity puts this on Plex's node, as pwhl-condensed.
+# It mounts the volume at /media, the path SABnzbd and Radarr use, so the paths
+# it hands Radarr are Radarr's own and the import is a rename, not a copy.
+# No fsGroup on purpose: it would chown the whole 3 TB SMR volume on every
+# mount. SABnzbd's job folders are group 1000 and group-writable, and the pod
+# runs as 1000:1000.
+#
+# The image is ours (flake.nix `disc-remux-image`: ffmpeg-full for the dvdvideo
+# demuxer, libdvdread with libdvdcss, lsdvd, python3); CI publishes sha- tags
+# and this pin moves by hand (CLAUDE.md sharp edge 6). The script is a
+# ConfigMap, so changing it needs no new image.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: disc-remux
+  namespace: media
+  labels:
+    app.kubernetes.io/name: disc-remux
+spec:
+  schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 600
+  jobTemplate:
+    spec:
+      backoffLimit: 0 # the next run, 15 minutes on, is the retry
+      # Two DVD9 copies on SMR take well under an hour; a run past 3 h is stuck.
+      activeDeadlineSeconds: 10800
+      # KubeJobFailed fires while a failed Job exists. A job that cannot be
+      # finished is marked and skipped afterwards, so it fails one run, and
+      # 18 h later the alert clears.
+      ttlSecondsAfterFinished: 64800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: disc-remux
+        spec:
+          restartPolicy: Never
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: mm-plex
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: disc-remux
+              image: ghcr.io/christopherjmiller/disc-remux:PENDING-first-ci-publish
+              command: ["python3", "/app/disc_remux.py", "run"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              env:
+                - name: HOME
+                  value: /tmp
+                # libdvdcss caches cracked title keys here.
+                - name: DVDCSS_CACHE
+                  value: /tmp/dvdcss
+                - name: RADARR_URL
+                  value: http://mm-radarr.media.svc.cluster.local:7878
+                - name: RADARR_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: api-keys
+                      key: radarr
+                - name: SAB_URL
+                  value: http://mm-sabnzbd.media.svc.cluster.local:8080
+                - name: SAB_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: api-keys
+                      key: sabnzbd
+                - name: SAB_CATEGORY
+                  value: disc
+                # Copies per run: each is a full write of the feature to SMR.
+                - name: DISC_MAX_PER_RUN
+                  value: "2"
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  memory: 1Gi
+              volumeMounts:
+                - name: media
+                  mountPath: /media
+                - name: script
+                  mountPath: /app
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: media
+              persistentVolumeClaim:
+                claimName: mm-media
+            - name: script
+              configMap:
+                name: disc-remux-script
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi
