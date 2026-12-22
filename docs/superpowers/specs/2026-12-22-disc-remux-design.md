@@ -27,7 +27,7 @@ grab (by hand) ──▶ SABnzbd category `disc` ──▶ /incomplete/disc-done
                                                         │
              disc-remux CronJob, every 5 min, drains ◀──┘   (and /media/complete/disc/)
                1. find the disc: each VIDEO_TS folder's parent, each .iso
-               2. pick the feature: the longest title (lsdvd, plain listing)
+               2. pick the feature: the longest title that is video (lsdvd, plain listing)
                3. ffmpeg -f dvdvideo -title N … -c copy
                     → /media/complete/disc-remux/<job>/<job>.mkv(.part)   (HDD, written once)
                4. check it: duration ≥ 90% of the title; the first 120 s decode
@@ -75,15 +75,34 @@ number wins. If three or more are, it stops for a person. That pattern is
 fake-title copy protection (Disney's X-Project), where a guess would pick a
 scrambled title. The person writes the right number to `.disc-remux-title`.
 
+**Still pictures are not the feature.** Some discs carry a title of stills
+over music, and it can be the longest. On Baby Santa's Music Box, title 4 is
+32 minutes of LPCM music under 19 still frames, one per chapter, and the film
+(title 2) runs 25 minutes (2026-12-22). Before taking a title, the job counts
+its video packets over the first 120 s: real video has about 30 a second, and
+that slideshow had 3 in two minutes. A title under 1 a second is passed over
+and the next choice is checked. The count reads a few MB and takes seconds.
+Copying such a title would not work anyway: its video frames are minutes
+apart, ffmpeg takes each gap for a timestamp jump and collapses it, and the
+32-minute title came out 1 second long (the duration check caught it). A
+person's `.disc-remux-title` is taken as it is.
+
 **Which movie.** In order: a TMDB id (`.disc-remux-tmdb`, or `{tmdb-<id>}` in the
 job name, set at grab time), then the Radarr queue entry whose downloadId is
 the SABnzbd nzo_id (step 2's Radarr-grabbed discs), then Radarr's own title
 parse. It never adds a movie: one that isn't in Radarr is a request that
 hasn't been made yet.
 
-**Quality: DVD.** Radarr reads the remux as Unknown or DVD-R. The job imports
-it as `DVD`. The movie stays on its HD-1080p profile, so if a real HD
-release ever shows up, Radarr upgrades it.
+**Quality: DVD, and the movie is done.** Radarr reads the remux as Unknown or
+DVD-R, or guesses (WEBDL-720p for the first one). The job imports it as
+`DVD`, then moves the movie to the Recyclarr-managed `Disc` profile: DVD is
+its only quality and its cutoff, and upgrades are off. On HD-1080p Radarr
+listed every disc movie as "cutoff unmet" and kept searching for an HD
+release that, for these titles, does not exist. The trade: if one ever
+appears, Radarr won't take it unless someone moves the movie back to
+HD-1080p. A movie that only exists on disc is unlikely to get one. A plain
+video that lands in the category keeps its profile. If the profile is
+missing, the job logs that and the import stands.
 
 **Failures stop once.** A job a person has to fix gets `.disc-remux-failed`
 (JSON: when, why) and is skipped from then on. That run fails, so

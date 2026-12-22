@@ -35,6 +35,7 @@ overwritten on the next sync.
 | `HD-1080p` | Sonarr | TRaSH WEB-1080p | all non-anime series, Ombi TV |
 | `Anime-1080p` | Sonarr | TRaSH [Anime] Remux-1080p minus Remux | series type `anime` (K-ON!, Chiikawa) |
 | `HD-1080p` | Radarr | TRaSH HD Bluray + WEB | all movies, Ombi movies |
+| `Disc` | Radarr | ours: DVD only, upgrades off | movies imported from a disc (disc-remux) |
 | `Ultra-HD` | Radarr | unmanaged | Ombi's approval-gated 4K requests |
 
 Deliberate deviations (SMR storage, no hardware transcode): upgrades stop at
@@ -179,12 +180,18 @@ grabbed by hand into SABnzbd's **`disc`** category. The `disc-remux` CronJob
 `/incomplete/disc-done/`, where SABnzbd finishes the category on its SSD
 scratch volume, and `/media/complete/disc/`, for a disc copied in by hand:
 
-1. It picks each disc's feature, the longest title.
+1. It picks each disc's feature: the longest title that's video. A title of
+   still pictures over music is passed over, because some discs have one that
+   runs longer than the film.
 2. It copies that title into an MKV without re-encoding, decrypting CSS with
    libdvdcss. The MKV goes to `/media/complete/disc-remux/<job>/`.
 3. It checks the copy decodes.
 4. It imports the MKV into the movie in Radarr as `DVD` quality. The MKV is
-   already on Radarr's volume, so the import is a rename.
+   already on Radarr's volume, so the import is a rename. Then it moves the
+   movie to the `Disc` profile, where DVD is the cutoff and upgrades are off,
+   so Radarr counts the movie as done: no upgrade searches and no "cutoff
+   unmet". To let Radarr look for an HD release after all, put the movie back
+   on `HD-1080p`.
 5. It deletes the disc files and the staging folder.
 
 The disc is read from the SSD, and only the MKV is written to the SMR HDDs,
@@ -231,6 +238,10 @@ Fix the cause, delete the marker, and the next run retries. The usual fixes:
   ```
 - **"does not decode cleanly":** the disc didn't decrypt, or the download is
   damaged. Grab another post.
+- **"passed over title N: still pictures, not video":** every title long
+  enough to be the film is a slideshow, so the disc has no film on it (a
+  music disc, or the wrong post). Grab another post. `probe` shows each
+  title's video packet count, with still-picture titles marked.
 - **The copy worked but the import failed:** the MKV stays in
   `/media/complete/disc-remux/<job>/`, and the retry imports it without copying
   the disc again.

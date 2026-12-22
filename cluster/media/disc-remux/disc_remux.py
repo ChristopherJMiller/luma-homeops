@@ -72,12 +72,22 @@ MIN_FEATURE_SECONDS = 300
 # a person chooses with .disc-remux-title.
 NEAR_LONGEST = 0.98
 AMBIGUOUS_AT = 3
+# Some discs carry still pictures over music as a title of its own, and it can
+# be the longest: Baby Santa's Music Box's 32-minute LPCM "music box" title has
+# 19 video frames, one per chapter, next to the 25-minute feature (2026-12-22).
+# A title with fewer video packets than this a second, over its first
+# CHECK_SECONDS, is passed over. Real video has about 30.
+MIN_VIDEO_PACKETS_PER_SECOND = 1.0
 # The copy must keep at least this share of the title's length, and decoding
 # its opening minutes must not produce more errors than this: a disc that did
 # not decrypt plays as garbage, and the decoder says so.
 MIN_DURATION_RATIO = 0.90
 CHECK_SECONDS = 120
 MAX_DECODE_ERRORS = 25
+# Radarr's quality profile for a movie whose file came from a disc: DVD is its
+# only quality and upgrades are off, so Radarr counts the movie as done. It is
+# defined in Recyclarr's config (cluster/applications/mega-media-release.yaml).
+DISC_PROFILE = "Disc"
 # Room to leave on the media volume beyond the size of the disc itself.
 FREE_MARGIN = 2 * 1024**3
 COMMAND_TIMEOUT = 15 * 60
@@ -193,6 +203,47 @@ def choose(candidates: dict[Path, list[Title]], override: int | None = None) -> 
         listing = ", ".join(f"{c.source.name}#{c.title.number} {c.title.seconds:.0f}s" for c in near)
         raise NeedsAttention(f"{len(near)} titles share the longest length ({listing}); choose one with {TITLE_OVERRIDE}")
     return min(near, key=lambda c: (str(c.source), c.title.number))
+
+
+def video_packets(source: Path, title: Title, run=subprocess.run) -> tuple[int, int] | None:
+    """How many video packets the title's first minutes hold: (packets, seconds read)."""
+    window = max(1, round(min(CHECK_SECONDS, title.seconds)))
+    proc = run(["ffprobe", "-hide_banner", "-loglevel", "error", "-f", "dvdvideo", "-title", str(title.number),
+                "-i", str(source), "-select_streams", "v:0", "-read_intervals", f"%+{window}",
+                "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0"],
+               capture_output=True, text=True)
+    try:
+        return int(proc.stdout.strip().split(",")[0]), window  # prints "3595,"
+    except ValueError:
+        return None
+
+
+def is_stills(source: Path, title: Title, run=subprocess.run) -> bool:
+    """A title of still pictures (over music), not video. Unknown counts as video:
+    the copy's own checks still apply to it."""
+    counted = video_packets(source, title, run)
+    return counted is not None and counted[0] < counted[1] * MIN_VIDEO_PACKETS_PER_SECOND
+
+
+def pick(candidates: dict[Path, list[Title]], override: int | None = None, run=subprocess.run) -> Choice:
+    """choose(), passing over still-picture titles. A person's override stands as it is."""
+    if override is not None:
+        return choose(candidates, override)
+    passed: list[str] = []
+    while True:
+        try:
+            choice = choose(candidates)
+        except NeedsAttention as err:
+            if passed:
+                raise NeedsAttention(f"{err} (passed over {', '.join(passed)}: still pictures, not video)") from None
+            raise
+        if not is_stills(choice.source, choice.title, run):
+            return choice
+        log(f"  title {choice.title.number} ({choice.title.seconds / 60:.1f} min) is still pictures, not video: "
+            "passing over it")
+        passed.append(f"title {choice.title.number}")
+        candidates = {source: [t for t in titles if (source, t) != (choice.source, choice.title)]
+                      for source, titles in candidates.items()}
 
 
 # --- Copying the title -----------------------------------------------------
@@ -437,6 +488,17 @@ class Radarr(Api):
         if not movie.get("hasFile") or video.exists():
             raise NeedsAttention(f"Radarr's import ended '{status}' but the movie has no file from this job")
 
+    def settle(self, movie_id: int, profile_name: str = DISC_PROFILE) -> None:
+        """Put the movie on the profile where a DVD is final: no upgrade search, no "cutoff unmet"."""
+        profiles = self.request("/api/v3/qualityprofile") or []
+        profile = next((p for p in profiles if p.get("name") == profile_name), None)
+        if profile is None:
+            raise NeedsAttention(f"Radarr has no quality profile named {profile_name}")
+        if self.request(f"/api/v3/movie/{movie_id}").get("qualityProfileId") != profile["id"]:
+            # The editor takes just the fields to change; PUT /movie/{id} wants the whole movie.
+            self.request("/api/v3/movie/editor", method="PUT",
+                         body={"movieIds": [movie_id], "qualityProfileId": profile["id"]})
+
 
 def tmdb_for(job: Path) -> str | None:
     override = job / TMDB_OVERRIDE
@@ -518,7 +580,7 @@ def process(job: Path, root: Path, staging: Path, radarr: Radarr, sab: Sab | Non
     elif (sources := find_sources(job)):
         override = title_override(job)
         candidates = {source: list_titles(source, run) for source in sources}
-        choice = choose(candidates, override)
+        choice = pick(candidates, override, run)
         log(f"  disc {choice.source.relative_to(job) if choice.source != job else '.'}: title "
             f"{choice.title.number} of {len(candidates[choice.source])}, {choice.title.seconds / 60:.1f} min")
         if dry_run:
@@ -537,7 +599,14 @@ def process(job: Path, root: Path, staging: Path, radarr: Radarr, sab: Sab | Non
         raise NeedsAttention(f"no VIDEO_TS or .iso, and {len(videos)} video files")
     if dry_run:
         return "planned"
-    radarr.import_file(movie_id, video, nzo_id, from_disc=video.name == output.name)
+    from_disc = video.name == output.name
+    radarr.import_file(movie_id, video, nzo_id, from_disc=from_disc)
+    if from_disc:
+        try:
+            radarr.settle(movie_id)
+            log(f"  quality profile: {DISC_PROFILE}")
+        except (Transient, NeedsAttention) as err:  # the import stands either way
+            log(f"  kept the movie's quality profile: {err}")
     remove_job(output.parent, staging)
     remove_job(job, root)
     if sab and nzo_id:
@@ -646,11 +715,15 @@ def main(argv: list[str] | None = None, environ=os.environ) -> int:
         if args.command == "probe":
             titles = list_titles(args.source)
             for t in titles:
-                log(f"title {t.number:2d}  {t.seconds / 60:6.1f} min")
-            log("choice:", choose({args.source: titles}).title.number)
+                note = ""
+                if t.seconds >= MIN_FEATURE_SECONDS and (counted := video_packets(args.source, t)) is not None:
+                    stills = counted[0] < counted[1] * MIN_VIDEO_PACKETS_PER_SECOND
+                    note = f"  {counted[0]} video packets in {counted[1]}s{' (still pictures)' if stills else ''}"
+                log(f"title {t.number:2d}  {t.seconds / 60:6.1f} min{note}")
+            log("choice:", pick({args.source: titles}).title.number)
             return 0
         if args.command == "remux":
-            choice = choose({args.source: list_titles(args.source)}, args.title)
+            choice = pick({args.source: list_titles(args.source)}, args.title)
             remux(choice, args.out)
             return 0
     except (NeedsAttention, Transient) as err:

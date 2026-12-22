@@ -744,6 +744,16 @@ spec:
                       allowed: true
                       until_quality: Bluray-1080p
                       until_score: 1700
+                  # Disc rips (disc-remux, docs/media.md "Disc remux"). A DVD
+                  # is as good as these get: no upgrade search, no "cutoff
+                  # unmet". disc-remux moves a movie here when it imports the
+                  # movie from a disc; nothing else uses it.
+                  - name: Disc
+                    upgrade:
+                      allowed: false
+                      until_quality: DVD   # the cutoff; Radarr wants one even with upgrades off
+                    qualities:
+                      - name: DVD
         # Rule-based cleanup (e.g. Love is Blind: keep only the airing season).
         # API-only, any node; UI is behind the oauth2 admin tier
         # (cluster/media/maintainerr-ingress.yaml) — it has no auth of its own.

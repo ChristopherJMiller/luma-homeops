@@ -96,6 +96,37 @@ def test_choose_across_discs_takes_the_longest_feature():
     assert got == m.Choice(d2, T(1, 2400))
 
 
+SANTA = [T(1, 36.0), T(2, 1506.0), T(3, 870.0), T(4, 1937.5), T(5, 180.9)]
+
+
+def test_pick_passes_over_a_longer_title_of_still_pictures():
+    # Baby Santa's Music Box (2026-12-22): title 4 is 32 min of LPCM music
+    # under 19 stills, title 3 the same at 14.5 min, title 2 the 25-min film.
+    run = FakeRun(stills={3, 4})
+    src = Path("santa.iso")
+    assert m.pick({src: SANTA}, run=run) == m.Choice(src, T(2, 1506.0))
+    probed = [c[c.index("-title") + 1] for c in run.calls if "-count_packets" in c]
+    assert probed == ["4", "2"]  # only until a title is video
+
+
+def test_pick_with_nothing_but_stills_needs_a_person():
+    with pytest.raises(m.NeedsAttention, match=r"passed over title 4, title 2, title 3: still pictures"):
+        m.pick({Path("santa.iso"): SANTA}, run=FakeRun(stills={2, 3, 4}))
+
+
+def test_pick_takes_a_persons_title_as_it_is():
+    run = FakeRun(stills={4})
+    assert m.pick({Path("santa.iso"): SANTA}, 4, run).title == T(4, 1937.5)
+    assert run.calls == []
+
+
+def test_a_title_ffprobe_cannot_count_counts_as_video():
+    def fails(cmd, **kw):
+        return SimpleNamespace(returncode=1, stdout="", stderr="Title 6, PGC 2 looks empty")
+    assert m.video_packets(Path("x.iso"), T(2, 1506.0), fails) is None
+    assert not m.is_stills(Path("x.iso"), T(2, 1506.0), fails)
+
+
 def test_title_override():
     src = Path("/d")
     assert m.choose({src: [T(1, 1800), T(2, 1801), T(3, 1799)]}, override=3).title == T(3, 1799)
@@ -163,9 +194,9 @@ def test_remux_command_copies_everything_and_flacs_dvd_lpcm():
 class FakeRun:
     """Answers lsdvd / ffprobe / ffmpeg like the real tools, from canned results."""
 
-    def __init__(self, duration="1840.1", decode_errors=0, ffmpeg_rc=0, muxer_noise=0):
+    def __init__(self, duration="1840.1", decode_errors=0, ffmpeg_rc=0, muxer_noise=0, stills=()):
         self.duration, self.decode_errors, self.ffmpeg_rc = duration, decode_errors, ffmpeg_rc
-        self.muxer_noise = muxer_noise
+        self.muxer_noise, self.stills = muxer_noise, {str(n) for n in stills}
         self.calls = []
 
     def __call__(self, cmd, **kw):
@@ -173,6 +204,9 @@ class FakeRun:
         tool = cmd[0]
         if tool == "lsdvd":
             return SimpleNamespace(returncode=0, stdout=LSDVD, stderr="")
+        if tool == "ffprobe" and "-count_packets" in cmd:  # video packets in the first 120 s
+            title = cmd[cmd.index("-title") + 1]
+            return SimpleNamespace(returncode=0, stdout="3,\n" if title in self.stills else "3595,\n", stderr="")
         if tool == "ffprobe" and "-show_streams" in cmd:
             streams = [{"index": 0, "codec_type": "video"}, {"index": 1, "codec_type": "audio", "codec_name": "ac3"}]
             return SimpleNamespace(returncode=0, stdout=json.dumps({"streams": streams}), stderr="")
@@ -265,8 +299,9 @@ DVD = {"id": 2, "name": "DVD", "source": "dvd", "resolution": 480}
 class RadarrSim:
     """Just enough Radarr: a library, a queue, parse, and manual import that moves files."""
 
-    def __init__(self, movies, queue=(), root=None):
-        self.movies = {mv["id"]: dict(mv, hasFile=False) for mv in movies}
+    def __init__(self, movies, queue=(), root=None, profiles=({"id": 4, "name": "HD-1080p"}, {"id": 9, "name": "Disc"})):
+        self.movies = {mv["id"]: dict(mv, hasFile=False, qualityProfileId=4) for mv in movies}
+        self.profiles = list(profiles)
         self.queue, self.imports, self.root = list(queue), [], root
 
     def routes(self):
@@ -278,6 +313,8 @@ class RadarrSim:
             ("GET", "/api/v3/manualimport"): self.manualimport,
             ("POST", "/api/v3/command"): self.command,
             ("GET", "/api/v3/command/7"): {"id": 7, "status": "completed"},
+            ("GET", "/api/v3/qualityprofile"): lambda p, b: self.profiles,
+            ("PUT", "/api/v3/movie/editor"): self.editor,
         }
         for mid in self.movies:
             r[("GET", f"/api/v3/movie/{mid}")] = lambda p, b, mid=mid: dict(self.movies[mid], originalLanguage={"id": 1, "name": "English"})
@@ -296,6 +333,12 @@ class RadarrSim:
              "languages": [], "releaseGroup": "AndreMor"}
             for f in Path(params["folder"]).glob("*.mkv")
         ]
+
+    def editor(self, params, body):
+        assert set(body) == {"movieIds", "qualityProfileId"}  # nothing else changes
+        for mid in body["movieIds"]:
+            self.movies[mid]["qualityProfileId"] = body["qualityProfileId"]
+        return [self.movies[mid] for mid in body["movieIds"]]
 
     def command(self, params, body):
         assert body["name"] == "ManualImport" and body["importMode"] == "move"
@@ -419,6 +462,22 @@ def test_sabnzbd_history_storage_can_be_the_disc_file_itself(tmp_path):
     assert m.nzo_for(job, {str(job) + " (2)/x.iso": "SABnzbd_nzo_other"}) is None
 
 
+def test_a_disc_import_moves_the_movie_to_the_disc_profile(tmp_path):
+    root = tmp_path / "disc"
+    disc_job(root)
+    sim = RadarrSim([MOZART], root=root)
+    assert drain(root, radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy) == 0
+    assert sim.movies[134]["hasFile"] and sim.movies[134]["qualityProfileId"] == 9
+
+
+def test_no_disc_profile_keeps_the_movies_own_and_the_import(tmp_path):
+    root = tmp_path / "disc"
+    job = disc_job(root)
+    sim = RadarrSim([MOZART], root=root, profiles=[{"id": 4, "name": "HD-1080p"}])
+    assert drain(root, radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy) == 0
+    assert sim.movies[134]["hasFile"] and sim.movies[134]["qualityProfileId"] == 4 and not job.exists()
+
+
 def test_a_disc_copy_imports_as_dvd_whatever_radarr_guesses(tmp_path):
     root = tmp_path / "disc"
     disc_job(root)
@@ -426,6 +485,15 @@ def test_a_disc_copy_imports_as_dvd_whatever_radarr_guesses(tmp_path):
     sim.guess = "WEBDL-720p"  # what Radarr 6 called the first real copy
     assert drain(root, radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy) == 0
     assert sim.imports[0]["quality"]["quality"] == DVD
+
+
+def test_the_disc_profile_is_recyclarrs_and_calls_a_dvd_done():
+    values = yaml.safe_load(VALUES.read_text())["spec"]["source"]["helm"]["valuesObject"]
+    tags = type("Tags", (yaml.SafeLoader,), {})  # recyclarr.yml has `!env_var NAME`
+    tags.add_multi_constructor("!", lambda loader, suffix, node: None)
+    profiles = yaml.load(values["recyclarr"]["config"], Loader=tags)["radarr"]["radarr"]["quality_profiles"]
+    (disc,) = [p for p in profiles if p["name"] == m.DISC_PROFILE]
+    assert disc["upgrade"]["allowed"] is False and [q["name"] for q in disc["qualities"]] == ["DVD"]
 
 
 def test_a_plain_video_keeps_radarrs_quality(tmp_path):
@@ -437,6 +505,7 @@ def test_a_plain_video_keeps_radarrs_quality(tmp_path):
     sim.guess = "WEBDL-720p"
     assert drain(root, radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy) == 0
     assert sim.imports[0]["quality"]["quality"]["name"] == "WEBDL-720p"
+    assert sim.movies[134]["qualityProfileId"] == 4  # not from a disc: Radarr may still upgrade it
 
 
 def test_drain_empties_the_ssd_first_then_oldest_first(tmp_path):
@@ -731,6 +800,10 @@ def dvd(tmp_path_factory):
 def test_real_disc_remuxes_its_feature(dvd, source, tmp_path):
     titles = m.list_titles(dvd / source)
     assert [t.number for t in titles] == [1, 2] and titles[1].seconds > 390
+    # The real count parses (a parse failure would read as "video" silently):
+    # 120 s of 29.97 fps video.
+    packets, window = m.video_packets(dvd / source, titles[1])
+    assert window == 120 and packets > 3000 and not m.is_stills(dvd / source, titles[1])
     out = tmp_path / "feature.mkv"
     assert m.main(["remux", str(dvd / source), str(out)]) == 0
     probe = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json",
