@@ -78,7 +78,7 @@ Re-checked on 2026-12-22 against the repo, GitHub and the public endpoints. The 
   - GO-2026-7038, encoding/json memory.
 
   Go 1.27.5 fixes them all, and 1.26.12 fixes the first three. Task 2 therefore first moves the build to `golang:1.27.5-alpine` or later, pinned by tag and digest. It also moves to go-jose v4.1.9 and go-oidc v3.22.0, and adds a govulncheck gate to its verify step. The module stays at `go 1.26`, because this repo's dev shell has Go 1.26.7 and runs the tests. #2739 alone fixes only the go-jose half (Open question 5). Touches Tech Stack, 2.
-- **F7. The consent page reaches family too.** `skipApprovalScreen: false` is global, because Dex has no per-client skip (finding 2). So everyone sees Dex's approval page once per client after Task 9: family on their first Gramps or Immich sign-in, and Chris on `luma-core`. `cluster/dex/templates/` overrides `header.html`, `footer.html`, `login.html` and `error.html` (`dex.yaml` mounts each by subPath), but not `approval.html`. They therefore get Dex's stock body inside our header and footer: a "Grant Access" heading, "`{{ .Client }}` would like to:" and the scope list, and Grant Access and Cancel buttons. A custom `approval.html` must keep `{{ .Client }}` at the start of that line, because it carries the facade's `<host> — <name>`. Open question 6. Touches 9.
+- **F7. The consent page reaches family too.** `skipApprovalScreen: false` is global, because Dex has no per-client skip (finding 2). So everyone sees Dex's approval page once per client after Task 9: family on their first Gramps or Immich sign-in, and Chris on `luma-core`. `cluster/dex/templates/` overrides `header.html`, `footer.html`, `login.html` and `error.html` (`dex.yaml` mounts each by subPath), but not `approval.html`. They therefore get Dex's stock body inside our header and footer: a "Grant Access" heading, "`{{ .Client }}` would like to:" and the scope list, and Grant Access and Cancel buttons. A custom `approval.html` must keep `{{ .Client }}` at the start of that line, because it carries the facade's `<host> — <name>`. Chris chose a family-friendly page (Open question 6). Touches 9.
 - **F8. Repo rules moved.**
   - S5: the `middle` memtest is no longer pending; Chris accepted the RAM risk on 2026-10-19 without it.
   - S6: commits are now GPG-signed by the devbox git config. If signing fails, ask Chris to run `gpg-unlock`; never bypass it.
@@ -794,11 +794,15 @@ grant_types ["client_credentials"] → 400 invalid_client_metadata; 9 KiB body �
   - a consent section;
   - the troubleshooting row "Grant Access on every login", rewritten: expected once per app per person, and every time if the sessions flag is off;
   - **revocation (L3).** List consents with `kubectl -n dex get useridentities.dex.coreos.com -o json | jq -r '.items[] | [.metadata.name,.connectorID,((.consents//{})|keys|join(","))] | @tsv'`. Revoke one person's consent for one client with `kubectl -n dex patch useridentity <name> --type=json -p '[{"op":"remove","path":"/consents/<client-id>"}]'`. Kill a client's refresh tokens by deleting the `refreshtokens.dex.coreos.com` objects whose `.clientID` matches. Remove a person entirely by deleting their `useridentity`. Every one of these asks Chris first (S4). The gRPC `RevokeConsent` stays unavailable, because `DEX_API_SESSIONS_IDENTITIES_CRUD` would hand the facade's cert identity powers.
+- Wire the family consent page (F7; Chris chose it on 2026-12-22). `cluster/dex/templates/approval.html` was committed early and is inert until this commit:
+  - add `templates/approval.html` to the `dex-templates` configMapGenerator in `cluster/dex/kustomization.yaml`;
+  - add a fifth subPath mount in `cluster/dex/dex.yaml`, `/srv/dex/web/templates/approval.html` from `approval.html`;
+  - in `cluster/dex/templates/header.html`'s comment, take "approval" out of the list of pages we have not restyled.
 - Modify: `CLAUDE.md`. One line under Known sharp edges #4: Dex runs the experimental sessions flag for remembered consent; re-check it on every Dex bump, and the flag and the `sessions:` block come and go together.
 
 **Interfaces:**
 - Consumes: facade-named DCR clients (Task 6).
-- Produces: a Dex approval page whose first line is `<redirect host> — <client name> would like to:` for every facade client. A `useridentities` object per person, holding their consents. A staged rollback branch `rollback/dex-sessions`.
+- Produces: a Dex approval page, ours (F7), headed "Allow access?", whose prompt line is `<redirect host> — <client name> would like to:` for every facade client. A `useridentities` object per person, holding their consents. A staged rollback branch `rollback/dex-sessions`.
 
 - [ ] **Step 1: Gate.**
   - This is not the day of Task 4.
@@ -829,8 +833,8 @@ grant_types ["client_credentials"] → 400 invalid_client_metadata; 9 KiB body �
   - The `useridentities` list command shows Chris's identity with `$CONSENT_ID` in its consents.
   - A second `login` shows no approval page (remembered).
 - [ ] **Step 9: Verify static clients (Chris, private windows).**
-  - Sign in at an admin host, a family host, `family.werethemille.rs` (the family tier, then Gramps), `photos.chrismiller.xyz`, and once with a Microsoft account.
-  - Each shows "<app name> would like to:" once, and a repeat in a new private window shows nothing.
+  - Sign in at an admin host, a friends host (auth-friends), `family.werethemille.rs` (Gramps's own page, then Google; F5), `photos.chrismiller.xyz`, and once with a Microsoft account.
+  - Each shows our "Allow access?" page with "<app name> would like to:" once, and a repeat in a new private window shows nothing. Read each app name as family will: the page leads with it. All five static clients have a `name` that differs from their id (checked by length and equality only, 2026-12-22).
   - While each Dex page is open, record PKCE use with `kubectl -n dex get authrequests.dex.coreos.com -o json | jq -r '.items[] | [.clientID,(.code_challenge_method//"none")] | @tsv'`. Expected: S256 for the oauth2-proxy tiers, which set `--code-challenge-method=S256`. Record what `immich` and `gramps` send.
   - If Immich asks every time, it is sending `prompt=consent`. Record that in `docs/auth.md`; it is a finding, not a blocker.
 - [ ] **Step 10: Rollback, if needed.**
@@ -971,8 +975,8 @@ grant_types ["client_credentials"] → 400 invalid_client_metadata; 9 KiB body �
 2. **(Tasks 4 and 9) Microsoft test account.** Do you have a Microsoft account to sign in with in a private window, or should Erin (hotmail) do those two sign-ins?
 3. **(Task 10) Renaming the ChatGPT client's display name** to `chatgpt.com — ChatGPT` with one `kubectl patch`, so its consent screen names the host. OK?
 4. **(Not blocking) Something requests Dex `/auth` about 3 times a minute** (`GET 200`). Do you know what it is? If not, it is worth a look after 0a.
-5. **(F6) Patch the live validator before 0a?** #2739 (go-jose v4.1.6, build passing) closes the four go-jose advisories. The standard-library ones need the Dockerfile on `golang:1.27.5-alpine`, which no open PR does. Either way, deploying takes the usual second commit, which pins `sha-<7>@sha256:…` in `cluster/oauth2-proxy/mcp-jwt-auth.yaml`.
-6. **(F7, Task 9) The approval page.** Family see it once per app. Keep Dex's stock body under our header and footer, or ship a family-friendly `approval.html` (a fifth subPath mount) that keeps `{{ .Client }}` at the start of its line?
+5. ~~**(F6) Patch the live validator before 0a?**~~ **Answered 2026-12-22 (Chris): yes, in our own repo.** That is PR #2816, go-jose v4.1.9 plus golang 1.27.5, and its build passes. The pin follows once it is merged. Originally: #2739 (go-jose v4.1.6, build passing) closes the four go-jose advisories. The standard-library ones need the Dockerfile on `golang:1.27.5-alpine`, which no open PR does. Either way, deploying takes the usual second commit, which pins `sha-<7>@sha256:…` in `cluster/oauth2-proxy/mcp-jwt-auth.yaml`.
+6. ~~**(F7, Task 9) The approval page.**~~ **Answered 2026-12-22 (Chris): a family-friendly page.** It is committed as `cluster/dex/templates/approval.html`, and Task 9 wires it in.
 
 ## Self-review notes
 

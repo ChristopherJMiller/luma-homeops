@@ -1,0 +1,69 @@
+{{- /*
+  Dex's consent page, overriding the image's approval.html. Styling is in
+  header.html, which also explains how the overrides are mounted.
+
+  NOT LIVE until 0a Task 9. Task 9 adds this file to the configMapGenerator
+  in kustomization.yaml and adds a subPath mount in dex.yaml, in the same
+  commit that turns skipApprovalScreen off. Until then Dex skips this page
+  for every client.
+
+  Who sees it:
+  - every person, once per app, after Task 9. Consent is global, because
+    Dex has no per-client skip. Dex sessions remember the answer.
+  - Family see it on their first Gramps or Immich sign-in; MCP clients
+    (Claude, ChatGPT) see it on every new registration.
+
+  The data Dex passes in (server/templates/templates.go, Approval):
+  - .Client is the client's display name. For a client the MCP facade
+    registered, that is "<redirect host> — <client name>".
+  - .Scopes holds Dex's English descriptions, sorted.
+  - .AuthReqID is the auth request id.
+  - .User is unused here.
+
+  Keep these, because 0a Task 9 Step 8 and the exit check read them:
+  - "{{ .Client }} would like to:" stays one line, with the client first.
+    The facade puts the redirect host first in .Client, and that host is
+    the whole point of the page.
+  - Both forms post back to this same URL. Dex reads req and approval from
+    the form, and hmac from the URL's query string. A form with an action,
+    or one missing a hidden field, is refused.
+*/ -}}
+{{ template "header.html" . }}
+
+<div class="theme-panel">
+  <h1 class="family-title">Allow access?</h1>
+  {{- if .Scopes }}
+  <p class="family-lede">{{ .Client }} would like to:</p>
+  <ul class="dex-list">
+    {{- range $s := .Scopes }}
+    <li>
+      {{- if eq $s "View basic profile information" }}See your name
+      {{- else if eq $s "View your email address" }}See your email address
+      {{- else if eq $s "Have offline access" }}Stay signed in after you close this page
+      {{- else if eq $s "View your groups" }}See your groups
+      {{- else }}{{ $s }}{{ end -}}
+    </li>
+    {{- end }}
+  </ul>
+  {{- else }}
+  <p class="family-lede">{{ .Client }} has not asked for any of your details.</p>
+  {{- end }}
+  <form method="post">
+    <input type="hidden" name="req" value="{{ .AuthReqID }}">
+    <input type="hidden" name="approval" value="approve">
+    <button type="submit" class="dex-btn theme-btn--success">
+      <span class="dex-btn-text">Allow</span>
+    </button>
+  </form>
+  <form method="post">
+    <input type="hidden" name="req" value="{{ .AuthReqID }}">
+    <input type="hidden" name="approval" value="rejected">
+    <button type="submit" class="dex-btn theme-btn-provider">
+      <span class="dex-btn-text">Cancel</span>
+    </button>
+  </form>
+  <p class="family-note">You'll usually see this only once per app. If you
+  don't recognise the name above, press Cancel and let Chris know.</p>
+</div>
+
+{{ template "footer.html" . }}
