@@ -711,7 +711,10 @@ def test_drain_marks_a_failure_once_and_skips_it_afterwards(tmp_path):
     assert drain(root, radarr, None, "disc", 2, run=FakeRun(), free=roomy) == 1
     reason = json.loads((job / m.FAILED_MARKER).read_text())["reason"]
     assert "cannot tell which movie" in reason
-    assert drain(root, radarr, None, "disc", 2, run=FakeRun(), free=roomy) == 0  # marked: skipped, no new alert
+    run = FakeRun()
+    # marked: skipped, but the run fails, so the CronJob's alert stays up until a person acts
+    assert drain(root, radarr, None, "disc", 2, run=run, free=roomy) == 1
+    assert run.calls == [] and json.loads((job / m.FAILED_MARKER).read_text())["reason"] == reason
     (job / m.FAILED_MARKER).unlink()
     (job / m.TMDB_OVERRIDE).write_text("46843")
     assert drain(root, radarr, None, "disc", 2, run=FakeRun(), free=roomy) == 0 and not job.exists()

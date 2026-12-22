@@ -46,6 +46,10 @@ spec:
           # and NodeMemoryRequestsHigh in rules/capacity-alerts.yaml.
           disabled:
             KubeMemoryOvercommit: true
+            # Fires while a failed Job exists, long after a CronJob's next run
+            # succeeded. Replaced by CronJobFailing and a KubeJobFailed without
+            # CronJob-owned Jobs, in rules/job-alerts.yaml.
+            KubeJobFailed: true
         # Talos binds these to 127.0.0.1. All 9 targets have always been down.
         # Scraping them needs machine-config bind-address changes (S4).
         # Readiness is covered by control-plane-alerts.

@@ -681,21 +681,26 @@ def drain(roots: list[Path], radarr: Radarr, sab: Sab | None, category: str, max
     found.sort(key=lambda jrr: (jrr[1], jrr[0].stat().st_mtime, jrr[0].name))
     found = [(job, root) for job, _, root in found]
     waiting = [(j, r) for j, r in found if not (j / FAILED_MARKER).exists()]
+    # A job waiting for a person fails every run, so the CronJob's alert
+    # (CronJobFailing) stays up until someone fixes or removes the job, and a
+    # clean run clears it. The job itself is skipped.
+    stuck = 0
     for job, _ in found:
         if (job / FAILED_MARKER).exists():
             log(f"needs attention: {job} (see {FAILED_MARKER})")
+            stuck = 1
     if not waiting:
         log(f"nothing to do in {', '.join(map(str, roots))}")
-        return 0
+        return stuck
     if dry_run:
-        return _drain(waiting, radarr, sab, category, max_remux, dry_run, run, free, staging)
+        return max(stuck, _drain(waiting, radarr, sab, category, max_remux, dry_run, run, free, staging))
     with open(staging.parent / LOCK_NAME, "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             log("another run is draining; leaving the queue to it")
-            return 0
-        return _drain(waiting, radarr, sab, category, max_remux, dry_run, run, free, staging)
+            return stuck
+        return max(stuck, _drain(waiting, radarr, sab, category, max_remux, dry_run, run, free, staging))
 
 
 def _drain(waiting: list[tuple[Path, Path]], radarr: Radarr, sab: Sab | None, category: str,

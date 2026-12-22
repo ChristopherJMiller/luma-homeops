@@ -42,9 +42,9 @@ spec:
       backoffLimit: 0 # the next run, 5 minutes on, is the retry
       # A DVD9 copy on SMR takes well under an hour; a run past 3 h is stuck.
       activeDeadlineSeconds: 10800
-      # KubeJobFailed fires while a failed Job exists. A job that cannot be
-      # finished is marked and skipped afterwards, so it fails one run, and
-      # 18 h later the alert clears.
+      # Kept 18 h for their logs. The alert (CronJobFailing) follows the
+      # newest run: every run fails while a disc waits for a person, and the
+      # first clean run after a transient failure clears it.
       ttlSecondsAfterFinished: 64800
       template:
         metadata:

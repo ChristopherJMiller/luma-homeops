@@ -71,19 +71,12 @@ spec:
               SABnzbd has {{ $value }} item(s) queued but 0 B/s throughput for 30m
               while not paused — check the Usenet provider connection, disk, or a
               wedged post-processing job.
-        - alert: SABnzbdArticleFailureHigh
-          expr: |
-            (sum(rate(sabnzbd_server_articles_total[1h])) - sum(rate(sabnzbd_server_articles_success[1h])))
-              / clamp_min(sum(rate(sabnzbd_server_articles_total[1h])), 1) > 0.15
-            and sum(rate(sabnzbd_server_articles_total[1h])) > 0
-          for: 30m
-          labels:
-            severity: warning
-          annotations:
-            summary: SABnzbd article failure rate > 15%
-            description: >-
-              More than 15% of downloaded articles failed over the last hour —
-              provider retention/completion problems or connection limits.
+        # No article-failure alert (SABnzbdArticleFailureHigh, removed
+        # 2026-12-22). SABnzbd's success counter barely moves: on 2026-12-21
+        # it counted 0 of 36401 articles while 27 GB downloaded and imported,
+        # so the ratio read as total failure whenever anything downloaded.
+        # A dead post is blocklisted by Sonarr/Radarr, which take the next
+        # release; a provider that stops serving shows as SABnzbdStalled.
         - alert: SABnzbdDiskLow
           expr: max(sabnzbd_disk_used_bytes / sabnzbd_disk_total_bytes) > 0.9
           for: 15m

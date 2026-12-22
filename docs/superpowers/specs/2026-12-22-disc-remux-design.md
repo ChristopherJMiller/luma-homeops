@@ -106,11 +106,15 @@ video that lands in the category keeps its profile and Radarr's quality,
 Unknown included. If the profile is
 missing, the job logs that and the import stands.
 
-**Failures stop once.** A job a person has to fix gets `.disc-remux-failed`
-(JSON: when, why) and is skipped from then on. That run fails, so
-`KubeJobFailed` alerts once and clears after 18 h (`ttlSecondsAfterFinished`). A
-service that's down (Radarr, SABnzbd) or a full disk is not the job's fault: no
-marker, retry next run.
+**Failures stop once, and the alert lasts while they do.** A job a person has to fix gets
+`.disc-remux-failed` (JSON: when, why) and is skipped from then on. Every run
+fails while one waits, so `CronJobFailing` (fires while a CronJob's newest run
+is a failure, `cluster/prometheus-stack/rules/job-alerts.yaml`) stays up until
+someone acts, and the first clean run after clears it. A service that's down
+(Radarr, SABnzbd) or a full disk is not the job's fault: no marker, retry
+next run, and a retry that works within 15 minutes never alerts. Until
+2026-12-22 the alert was the chart's `KubeJobFailed`, which fired while a
+failed Job existed: 18 h (`ttlSecondsAfterFinished`) for one failed run.
 
 **SMR, and the order of work.** One copy per run (`DISC_MAX_PER_RUN`), every
 5 minutes, and none while SABnzbd is post-processing (moving a download onto
@@ -120,7 +124,7 @@ scratch is shared with downloads in progress. Every 5 minutes rather than 15
 (2026-12-22) so a finished disc leaves the SSD within minutes. Event-driven
 was considered and declined: SABnzbd creating Jobs would hand Job-create RBAC
 to the pod that unpacks untrusted downloads; a webhook-woken drain Deployment
-or an inotify watcher trades the stateless CronJob, and its KubeJobFailed
+or an inotify watcher trades the stateless CronJob, and its CronJobFailing
 alert, for a few minutes of latency.
 SABnzbd downloads into its SSD scratch volume (`mm-sabnzbd-incomplete`), and
 the `disc` category finishes there too (`dir = /incomplete/disc-done`), so
