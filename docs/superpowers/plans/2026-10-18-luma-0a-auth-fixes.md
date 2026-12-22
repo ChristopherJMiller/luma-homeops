@@ -6,7 +6,9 @@
 
 **Architecture:** Dex stays the only token issuer. `images/mcp-jwt-auth` (our Go forward-auth validator) grows into the 0a MCP facade. It checks audiences on every `/gramps/mcp` call, trusting an `mcp-` client only after a cached Dex `ListClients` check proves the facade made it. It also takes over the OAuth bootstrap from hyprmcp: protected-resource metadata, the RFC 8414 document for Dex's issuer, DCR with an exact-redirect allowlist, rate limit and cap, and the authorize scope shim. hyprmcp shrinks to a token-checking reverse proxy. Dex 2.46.0 enforces consent for every client, with remembered consent (the experimental sessions flag), and names the redirect host because the facade writes that host into each client's display name. gramps-mcp checks the same token itself. **The 2026-10-18 stopgap that answers 403 on `/oauth/register` stays up until the facade's allowlist and Dex's global consent are both live and verified. A separate commit lifts it (Task 10).**
 
-**Tech Stack:** Go 1.25 (go-oidc v3, Dex `api/v2` gRPC, `golang.org/x/time/rate`), Python 3.13 (PyJWT plus cryptography, Starlette ASGI) applied as a flake patch, Dex v2.46.0, Traefik v3 Ingress, Argo CD, Sealed Secrets, git-crypt, kube-prometheus-stack.
+**Tech Stack:** Go (image `golang:1.27.5-alpine` or later, module `go 1.26`; F6) (go-oidc v3, Dex `api/v2` gRPC, `golang.org/x/time/rate`), Python 3.13 (PyJWT plus cryptography, Starlette ASGI) applied as a flake patch, Dex v2.46.1, Traefik v3 Ingress, Argo CD, Sealed Secrets, git-crypt, kube-prometheus-stack.
+
+**Refreshed 2026-12-22** against the repo and the public endpoints, without cluster access. See "Refresh (2026-12-22)" below (F1–F8); each item is written into the task text it touches.
 
 **Spec:** `docs/superpowers/specs/2026-10-18-luma-design.md`: §2 (live security problems), §8.1, §9.1, §9.3 (0a part only), §14 phase 0a, §17 (rows 1 and 2). Phase 2 work (luma-auth, per-user Gramps, mcp-edge v1 replacing hyprmcp) is out of scope.
 
@@ -23,7 +25,7 @@
 7. **Only MCP clients use Dex tokens after login.** oauth2-proxy has no `--cookie-refresh`, so its 168 h cookie never consults Dex. Immich and Gramps exchange the code once. The refresh that matters is the MCP clients' `refresh_token` grant, which needs `offline_access`. **The cluster held zero Dex refresh tokens on 2026-10-18**, so every reconnect today is a full browser sign-in.
 8. **Live DCR clients, both Chris's (confirmed 2026-10-18):** `7QITXD4SBM2ZFXDP5TLPRJGZZ3` ("ChatGPT", `https://chatgpt.com/connector/oauth/G_DaC-OGWUOC`), which **stays grandfathered**, and `M4HNWEXI6EFRW7EXBJFYENJVL2` ("Claude Code (gramps)", `http://localhost:64336/callback`), retired in Task 12 after the fixed-port reconnect. `claude mcp add` has `--callback-port` and `--client-id`.
 9. In the pinned nixpkgs, mcp is 1.29.0 and pyjwt is 2.13.0, **with no `cryptography` in the closure**, so PyJWT cannot verify RS256. `gramps-mcp-image.yml` does not trigger on `patches/**`.
-10. **Renovate PR #2662** ("update all non-major dependencies", open) bundles Dex v2.44.0 → v2.46.0, oauth2-proxy v7.13.0 → v7.15.5, go-oidc v3.16 → v3.21 and `golang:1.27-alpine` for `images/mcp-jwt-auth`, among others. The existing oauth2-proxy `automerge: false` rule keeps the package *in* the group, so the rule only stops the whole bundle auto-merging. Dex has no rule at all. **Chris must not merge #2662 until 0a is done.**
+10. **Renovate PR #2662** ("update all non-major dependencies", open) bundles Dex v2.44.0 → v2.46.0, oauth2-proxy v7.13.0 → v7.15.5, go-oidc v3.16 → v3.21 and `golang:1.27-alpine` for `images/mcp-jwt-auth`, among others. The existing oauth2-proxy `automerge: false` rule keeps the package *in* the group, so the rule only stops the whole bundle auto-merging. Dex has no rule at all. **Chris must not merge #2662 until 0a is done.** *(2026-12-22: Renovate auto-closed #2662 on 2026-12-06; see F4.)*
 11. **Traefik priority (C1).** The default priority is the rule's length. The stopgap's `Host(...) && PathPrefix(/oauth/register)` is 60, a facade `Path(/oauth/register)` would be 54, and hyprmcp's `PathPrefix(/oauth)` is 51. So the stopgap outranks an Exact facade route, and "Exact beats Prefix" is false here. The repo already uses explicit `router.priority` (`cluster/media/ombi-ingress.yaml`).
 12. **hyprmcp PRM poisoning (H1).** On *any* upstream 401, `oauth/misc.go` stores the 401's `resource_metadata` URL (or the upstream-derived URL if there is none) in a package-global map keyed by path. From then on, `protected_resource.go` proxies that URL with `http.DefaultClient`, which has no timeout. Only a restart clears the map. The same code splits `WWW-Authenticate` on spaces and trims only quotes, so `resource_metadata` must be the **last** parameter or a trailing comma gets cached as part of the URL. hyprmcp forwards `Authorization` upstream (`httputil.ReverseProxy`).
 13. **Dex 2.46 config facts.**
@@ -43,9 +45,48 @@
     - Snapshot today: `GET`/`POST /oauth/register` = **403** (the stopgap). `/oauth/authorize` = 302 to `https://dex.chrismiller.xyz/auth?scope=openid+profile+email`.
     - Dex discovery: grant types `authorization_code, refresh_token, device_code, token-exchange`; PKCE `[S256, plain]`.
 
+## Refresh (2026-12-22)
+
+Re-checked on 2026-12-22 against the repo, GitHub and the public endpoints. The cluster was not touched, so Task 0 Steps 1, 2 and 6 still run first.
+
+- **F1. Already done.** Task 0 Steps 3, 4, 5 and 7 landed in `fd308a10` (2026-10-18): the Renovate groups, the `no-static-mcp-client` hook and the MCP edge snapshot. Task 1 Steps 1–5 landed in `5f9f7ffe` (`mcp-probe`). Its 4 tests pass on 2026-12-22 (`nix shell nixpkgs#python3Packages.pytest -c pytest -q tools/mcp-probe/tests`). Step 8 of Task 0 is satisfied by F4. Left: Task 0 Steps 1, 2 and 6, Task 1 Steps 6–9, then Tasks 2–12.
+- **F2. The live problems still stand** (public, read-only probes on 2026-12-22):
+  - `mcp_probe.py discover` exits 1, with `authorization_server` `https://mcp.chrismiller.xyz/` against `issuer` `https://dex.chrismiller.xyz` (problem 4);
+  - `GET /gramps/mcp` is 401 `Bearer error="invalid_token"` with no `resource_metadata` (finding 5);
+  - `GET /oauth/register` is 403 (the stopgap is up);
+  - Dex discovery still offers four grant types and PKCE `[S256, plain]` (finding 13).
+- **F3. The Dex target is v2.46.1** (2026-10-21). It differs from v2.46.0 only in the image's CA bundle, which distrusts compromised eMudhra intermediates (dexidp/dex#5095), so findings 2, 4 and 13 hold. Its index digest on 2026-12-22 was `sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab`; the same request for v2.46.0 returns the `933fcd3f…2001777` recorded above. Live is still v2.44.0. Touches Tech Stack, Global Constraints, File map, 4.
+- **F4. #2662 is gone.** Renovate auto-closed it on 2026-12-06, after `49fd4bcb` moved to one PR per update. The pieces it bundled now have PRs of their own:
+  - Dex **#2692** (v2.46.1, branch `renovate/dex`);
+  - oauth2-proxy **#2693** (v7.15.6; live is v7.13.0);
+  - **#2739**, go-jose v4.1.6 for `images/mcp-jwt-auth`, a security update (F6).
+
+  Neither #2692 nor #2693 is merged before 0a ends. Task 4 does Dex by hand and closes #2692, and the oauth2-proxy bump waits until after 0a. Touches finding 10, 0 Steps 1 and 8, 4, Decisions.
+- **F5. The family tier changed.** `d954013a` retired the family oauth2-proxy on chrismiller.xyz, so `auth-family` is gone. Since 2026-12-07 Gramps has no oauth2-proxy in front: it signs people in on its own page, by e-mailed code or by Google or Microsoft through the Dex client `gramps`, and checks the family lists itself (`docs/gramps.md`, "Signing in"). `oauth2-proxy-family-rs` still serves `family.werethemille.rs/oauth2/*` with the static client `oauth2-proxy-family`, but no Ingress uses its middleware any more; retiring it is outside 0a. The static clients are `oauth2-proxy-admin`, `oauth2-proxy-friends`, `oauth2-proxy-family`, `immich` and `gramps`, plus `luma-core` once the Luma deploy plan's Task 5 runs. Touches 4 Step 5.
+- **F6. The live validator has denial-of-service bugs.** `images/mcp-jwt-auth` pins go-jose v4.1.3, and govulncheck (2026-12-22) reports four advisories that its code reaches:
+  - GO-2026-6813, panics in JSON parsing and CBC-HMAC;
+  - GO-2026-6812, stack exhaustion on deeply nested JSON;
+  - GO-2026-6810, denial of service when parsing JWKs with RSA keys;
+  - GO-2026-4945, panics in JWE decryption.
+
+  v4.1.6 fixes all four, and the latest release is v4.1.9. A crafted bearer can crash the validator (stack exhaustion is fatal in Go). That fails closed, so the MCP endpoint refuses everyone until the pod restarts; it is not a bypass.
+
+  The image also builds on `golang:1.25-alpine`, which lost support when Go 1.27 shipped, so its standard library gets no fixes. Under Go 1.27.4, govulncheck also reports four standard-library advisories the code reaches:
+  - GO-2026-7052, ReverseProxy CPU on many trailers;
+  - GO-2026-7051, IDNA CPU in net/http;
+  - GO-2026-7049, HTTP/2 pooling through an HTTPS proxy;
+  - GO-2026-7038, encoding/json memory.
+
+  Go 1.27.5 fixes them all, and 1.26.12 fixes the first three. Task 2 therefore first moves the build to `golang:1.27.5-alpine` or later, pinned by tag and digest. It also moves to go-jose v4.1.9 and go-oidc v3.22.0, and adds a govulncheck gate to its verify step. The module stays at `go 1.26`, because this repo's dev shell has Go 1.26.7 and runs the tests. #2739 alone fixes only the go-jose half (Open question 5). Touches Tech Stack, 2.
+- **F7. The consent page reaches family too.** `skipApprovalScreen: false` is global, because Dex has no per-client skip (finding 2). So everyone sees Dex's approval page once per client after Task 9: family on their first Gramps or Immich sign-in, and Chris on `luma-core`. `cluster/dex/templates/` overrides `header.html`, `footer.html`, `login.html` and `error.html` (`dex.yaml` mounts each by subPath), but not `approval.html`. They therefore get Dex's stock body inside our header and footer: a "Grant Access" heading, "`{{ .Client }}` would like to:" and the scope list, and Grant Access and Cancel buttons. A custom `approval.html` must keep `{{ .Client }}` at the start of that line, because it carries the facade's `<host> — <name>`. Open question 6. Touches 9.
+- **F8. Repo rules moved.**
+  - S5: the `middle` memtest is no longer pending; Chris accepted the RAM risk on 2026-10-19 without it.
+  - S6: commits are now GPG-signed by the devbox git config. If signing fails, ask Chris to run `gpg-unlock`; never bypass it.
+  - hyprmcp v0.4.0 (2025-12-16) is still the latest release, so findings 6 and 12 hold. Its Dex client cert expires on 2027-09-26.
+
 ## Global Constraints
 
-- Dex target: `ghcr.io/dexidp/dex:v2.46.0`. The index digest on 2026-10-18 was `sha256:933fcd3f523338c847b88ef84a7145fb2fcb7b9917f08418612afeaaa2001777`; re-resolve it before pinning.
+- Dex target: `ghcr.io/dexidp/dex:v2.46.1` (F3). The index digest on 2026-12-22 was `sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab`; re-resolve it before pinning.
 - Expiry: "about 1 h for ID and access tokens, with rotating refresh tokens and an idle limit". Values: `expiry.idTokens: 1h` (it governs access tokens too); refresh rotation on, `reuseInterval: 3s`, **`validIfNotUsedFor: 720h` (30 d), `absoluteLifetime: 2160h` (90 d)**.
 - Grant types: exactly `authorization_code` and `refresh_token`. Device code and token exchange are dropped; nothing uses them. Spec §8.1: "**Never use Dex as an STS.**"
 - PKCE: `codeChallengeMethodsSupported: ["S256"]`. Set `enforce: true` only once Immich and Gramps are seen sending S256 (Task 9 records it; Task 12 decides).
@@ -63,8 +104,8 @@
 - Repo rules:
   - S2: change git, never live state. `kubectl rollout restart` is allowed.
   - S4: ask Chris before deleting any OAuth2Client, UserIdentity, RefreshToken, Secret or Certificate, and before patching an OAuth2Client.
-  - S5: no Dex rollout (Tasks 4, 9, 11) during node maintenance (memtest on `middle` is pending), a drain or a Ceph repair. `kubectl get nodes` must show all three Ready and none SchedulingDisabled. **Tasks 4 and 9 happen on different days.**
-  - S6: never `--no-verify` or `--no-gpg-sign`. Signing is off, so no `-S`.
+  - S5: no Dex rollout (Tasks 4, 9, 11) during node maintenance, a drain or a Ceph repair. `kubectl get nodes` must show all three Ready and none SchedulingDisabled. **Tasks 4 and 9 happen on different days.**
+  - S6: never `--no-verify` or `--no-gpg-sign`. Commits are signed by the devbox git config (F8); if signing fails, ask Chris to run `gpg-unlock`.
   - S9: never print values from `cluster/dex/config.secret.yaml`, emails, tokens or keys. Use `git diff --no-textconv` for anything that leaves the terminal.
 - Images we build (sharp edge #6): CI publishes `:sha-<7 chars>`. Compute the local tag with `git rev-parse --short=7 HEAD`. For gramps-mcp, take the tag and digest from the workflow's "Tag and push" log. The `:sha-…@sha256:…` pin is a **second, manual commit**.
 - Workflow:
@@ -107,7 +148,7 @@
 | `cluster/prometheus-stack/rules/mcp-facade-alerts.yaml`, `rules/kustomization.yaml` | create/modify | cap, violation and new-registration alerts |
 | `cluster/mcp-gateway/{config/config.yaml,deployment.yaml,kustomization.yaml}`, `dex-client-cert.yaml` | modify/delete | stopgap priority (Task 6), strip hyprmcp (Task 8), lift the block (Task 10) |
 | `cluster/gramps/{mcp.yaml,kustomization.yaml}` | modify | inbound-auth env, list mounts, pin |
-| `cluster/dex/dex.yaml`, `config.secret.yaml` → `config.yaml` | modify/reseal | v2.46.0, flags, HA shape, consent, sessions, grants, PKCE, headers, expiry |
+| `cluster/dex/dex.yaml`, `config.secret.yaml` → `config.yaml` | modify/reseal | v2.46.1, flags, HA shape, consent, sessions, grants, PKCE, headers, expiry |
 | `docs/auth.md`, `docs/gramps.md`, `CLAUDE.md` | modify | runbooks, folded into each task |
 
 ---
@@ -124,20 +165,20 @@
 - [ ] **Step 1: Cluster gate.**
   - Run the `cluster-snapshot` skill. Ceph must show its usual HEALTH_WARN noise or better; on HEALTH_ERR, stop and ask Chris.
   - Argo `dex`, `oauth2-proxy`, `mcp-gateway`, `gramps`, `traefik` and `prometheus-stack` must be Synced/Healthy.
-  - `gh pr view 2662 --json state --jq .state` must be `OPEN`, not `MERGED`.
+  - `gh pr view 2692 --json state --jq .state` (Dex) and `gh pr view 2693 --json state --jq .state` (oauth2-proxy) must each be `OPEN`, not `MERGED` (F4).
 - [ ] **Step 2: Record the DCR clients and refresh tokens, without secrets.**
   - `nix develop -c kubectl -n dex get oauth2clients -o json | jq -r '.items[] | [.metadata.name,.id,.name,.public,(.redirectURIs|join(",")),((.trustedPeers//[])|join(","))] | @tsv'`. Expected: exactly the two ids in finding 8. If there are more, show them to Chris before continuing.
   - `kubectl -n dex get refreshtokens.dex.coreos.com --no-headers | wc -l` should be `0`, or the count noted.
-- [ ] **Step 3: Renovate gates.** Edit by hand, keeping the file's formatting (renovate-triage skill, "Adding a gate").
+- [x] **Step 3: Renovate gates.** *(Done in `fd308a10`.)* Edit by hand, keeping the file's formatting (renovate-triage skill, "Adding a gate").
   - Add a rule `{"matchManagers": ["kubernetes"], "matchPackageNames": ["ghcr.io/dexidp/dex"], "groupName": "dex", "groupSlug": "dex", "automerge": false, "description": …}`. The description says: the house IdP; 0a runs the experimental `DEX_SESSIONS_ENABLED` flag; read the release notes for sessions, consent and feature-flag changes and run the Task 4 local check before merging.
   - Add `"groupName": "oauth2-proxy", "groupSlug": "oauth2-proxy"` to the existing oauth2-proxy rule.
   - Add a rule `{"matchManagers": ["gomod", "dockerfile"], "matchFileNames": ["images/mcp-jwt-auth/**"], "groupName": "mcp-jwt-auth deps", "groupSlug": "mcp-jwt-auth-deps", "automerge": false, "description": …}`. The description says the facade is the MCP authorization decision.
   - Check the syntax with `jq empty .renovaterc.json`.
-- [ ] **Step 4: Static-client guard.**
+- [x] **Step 4: Static-client guard.** *(Done in `fd308a10`.)*
   - Add a local hook `no-static-mcp-client` with `language: pygrep`, `files: ^cluster/dex/config\.secret\.yaml$`, and, in YAML single-quoted form, `entry: '(?:^|[\s{,-])(?:id\s*:\s*["'']?mcp-|idEnv\s*:)'` (the doubled `''` is one quote). The comment explains that `mcp-` is reserved for the facade, and that `idEnv` is refused because the hook could not see the id.
   - Prove the regex in `nix develop -c python3 -`. It must match `      - id: mcp-x`, `        id: mcp-x` (not the first key), `      - id: "mcp-x"`, `      - id: 'mcp-x'`, `      - {id: mcp-x, name: y}` and `        idEnv: CLIENT_ID`. It must not match `      - id: oauth2-proxy-admin`, `          clientID: mcp-thing` or `      - id: google`.
   - Then `nix develop -c pre-commit run no-static-mcp-client --all-files` must pass.
-- [ ] **Step 5: Extend the snapshot.**
+- [x] **Step 5: Extend the snapshot.** *(Done in `fd308a10`.)*
   - Append a `while read -r method fq path` loop over a heredoc of these probes, each curled via `--resolve "$fq:443:192.168.0.7"`:
     - `GET mcp.chrismiller.xyz /gramps/mcp`
     - `POST mcp.chrismiller.xyz /gramps/mcp`, with a JSON-RPC `initialize` body and both MCP accept types
@@ -160,8 +201,8 @@
     - `openid-configuration`: 200 with four grant types and `["S256","plain"]`;
     - **register: GET 403 and POST 403**;
     - authorize: 302 to `https://dex.chrismiller.xyz/auth?scope=openid+profile+email`.
-- [ ] **Step 7: Commit and push.** `git add .renovaterc.json .pre-commit-config.yaml .claude/skills/edge-ingress/ && nix develop -c git commit -m "0a guardrails: own Renovate groups for dex/oauth2-proxy/mcp-jwt-auth, reserve mcp- client ids, MCP edge snapshot"`. Check the gh user, then push.
-- [ ] **Step 8: Confirm the split (non-blocking; must hold before Task 4).** After Renovate's next run, `gh pr view 2662 --json files --jq '.files[].path'` must list no `cluster/dex/`, `cluster/oauth2-proxy/` or `images/mcp-jwt-auth/` file. Their new PRs exist and are **not merged**; Task 4 does Dex by hand, and the oauth2-proxy bump waits until after 0a.
+- [x] **Step 7: Commit and push.** *(Done: `fd308a10`.)* `git add .renovaterc.json .pre-commit-config.yaml .claude/skills/edge-ingress/ && nix develop -c git commit -m "0a guardrails: own Renovate groups for dex/oauth2-proxy/mcp-jwt-auth, reserve mcp- client ids, MCP edge snapshot"`. Check the gh user, then push.
+- [x] **Step 8: Confirm the split (non-blocking; must hold before Task 4).** *(Satisfied 2026-12-22 (F4): #2662 is closed, and Dex, oauth2-proxy and mcp-jwt-auth have PRs of their own.)* After Renovate's next run, `gh pr view 2662 --json files --jq '.files[].path'` must list no `cluster/dex/`, `cluster/oauth2-proxy/` or `images/mcp-jwt-auth/` file. Their new PRs exist and are **not merged**; Task 4 does Dex by hand, and the oauth2-proxy bump waits until after 0a.
 
 ---
 
@@ -183,7 +224,7 @@
   - Pure functions: `pkce_pair() -> tuple[str, str]`, `parse_bearer_challenge(h: str) -> dict[str, str]`, `as_metadata_urls(issuer: str) -> list[str]`, `claims_summary(jwt: str, has_refresh: bool) -> dict`.
   - It never prints a token, an email or a refresh token.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.** *(Steps 1–5 done in `5f9f7ffe`.)*
 
 ```python
 def test_pkce_pair_s256():
@@ -214,15 +255,15 @@ def test_claims_summary_redacts():
                  "has_refresh_token": True, "jti": True, "sid": False}
 ```
 
-- [ ] **Step 2: Run the tests and watch them fail.** `nix develop -c python -m pytest -q tools/mcp-probe`. Expected: ImportError.
-- [ ] **Step 3: Implement `mcp_probe.py`** with `urllib.request`, `http.server` (a one-shot loopback handler), `secrets`, `hashlib` and `json`. `discover` follows the MCP 2025-11-25 order:
+- [x] **Step 2: Run the tests and watch them fail.** `nix develop -c python -m pytest -q tools/mcp-probe`. Expected: ImportError.
+- [x] **Step 3: Implement `mcp_probe.py`** with `urllib.request`, `http.server` (a one-shot loopback handler), `secrets`, `hashlib` and `json`. `discover` follows the MCP 2025-11-25 order:
   1. an unauthenticated POST;
   2. `resource_metadata` from the challenge, falling back to the path-insert PRM URL;
   3. the PRM;
   4. `as_metadata_urls(authorization_servers[0])`, where the first 200 wins.
-- [ ] **Step 4: Run the tests and watch them pass.** Same command. Expected: 4 passed.
-- [ ] **Step 5: Commit and push.** `nix develop -c git commit -m "tools: mcp-probe, a stdlib OAuth/MCP probe for the 0a verifications"`.
-- [ ] **Step 6: Reproduce live problem 4.** `nix develop -c python3 tools/mcp-probe/mcp_probe.py discover`. Expected: exit 1, with `authorization_server: "https://mcp.chrismiller.xyz/"` and `issuer: "https://dex.chrismiller.xyz"`.
+- [x] **Step 4: Run the tests and watch them pass.** Same command. Expected: 4 passed.
+- [x] **Step 5: Commit and push.** `nix develop -c git commit -m "tools: mcp-probe, a stdlib OAuth/MCP probe for the 0a verifications"`.
+- [ ] **Step 6: Reproduce live problem 4.** *(Reproduced read-only on 2026-12-22 (F2); run it again on the day.)* `nix develop -c python3 tools/mcp-probe/mcp_probe.py discover`. Expected: exit 1, with `authorization_server: "https://mcp.chrismiller.xyz/"` and `issuer: "https://dex.chrismiller.xyz"`.
 - [ ] **Step 7: The spike, with no registration (M1; Chris does the browser step).**
   - Run `login --client-id M4HNWEXI6EFRW7EXBJFYENJVL2 --port 64336 --authorize-url https://dex.chrismiller.xyz/auth`. That is the existing public client, on its registered loopback port; Dex accepts only that exact redirect (finding 14).
   - Note: Dex keeps one refresh token per (user, client), so this login replaces any refresh token Claude Code holds for M4HN. Finding 7 says there are none.
@@ -258,6 +299,7 @@ Branch B replaces the audience rule in Tasks 2 and 3 and the metadata in Tasks 5
 - Create: `scripts/mirror-mcp-grandfathered.sh` (writes `cluster/gramps/mcp-grandfathered-clients.txt` with a `# GENERATED … do not edit` header; exits 1 if it changed the file, formatter-style); `cluster/gramps/mcp-grandfathered-clients.txt` (generated)
 - Modify: `.pre-commit-config.yaml`. Add hook `mirror-mcp-grandfathered` (`language: system`, `pass_filenames: false`, `files: ^cluster/(oauth2-proxy|gramps)/mcp-grandfathered-clients\.txt$`), next to `mirror-family-list`.
 - Modify: `images/mcp-jwt-auth/main.go` (wiring only); `Dockerfile` (`COPY *.go ./` and `COPY testdata ./testdata`, then `RUN CGO_ENABLED=0 go test ./...` before `go build`)
+- Modify first (F6): `images/mcp-jwt-auth/Dockerfile` builds on `golang:1.27.5-alpine@sha256:<re-resolved>` (or a later 1.27 patch). `go.mod` keeps `go 1.26`, with go-jose v4.1.9 or later and go-oidc v3.22.0 (`go get`, then `go mod tidy`). If #2739 has gone in, it covers the go-jose part.
 - Modify, in a second commit:
   - `cluster/oauth2-proxy/kustomization.yaml` (`configMapGenerator: mcp-grandfathered-clients` from `grandfathered=mcp-grandfathered-clients.txt`);
   - `cluster/gramps/kustomization.yaml` (`configMapGenerator: gramps-mcp-grandfathered-clients` from the generated copy; unused until Task 7);
@@ -340,6 +382,7 @@ errNotAllowlisted → 403, ""          errInvalidToken, "/other" → 401, `Beare
   - `call --client-id M4HNWEXI6EFRW7EXBJFYENJVL2` returns 200, and the logs show `allowed … client_id=M4HN…`.
   - Chris's Claude Code runs one Gramps read tool, and it works.
   - Re-run the snapshot to `edge-2.txt` and diff it against `edge-0.txt`. Only the two `/gramps/mcp` challenge lines may change.
+  - The govulncheck gate (F6). This repo's dev shell has no govulncheck, so run `nix shell nixpkgs#go nixpkgs#govulncheck -c sh -c 'cd images/mcp-jwt-auth && CGO_ENABLED=0 govulncheck ./...'` (without `CGO_ENABLED=0` it stops, looking for gcc). It must list no module finding (go-jose, go-oidc). Its standard-library findings are for the shell's Go, not the image's, so each must say `Fixed in: go1.27.N` with N at or below the Dockerfile's patch.
 - [ ] **Step 9: Docs.** In `docs/gramps.md`, replace "Audience is deliberately unchecked" with the facade-client rule: the grandfathered file and its mirror, the `mcp-` prefix, the azp rule, and that Task 5 adds the Dex-side check. Add `tools/mcp-probe` to Commands. Commit `docs: MCP audience rule`.
 
 ---
@@ -432,11 +475,11 @@ def test_empty_prefix_refused():          pytest.raises(SystemExit, InboundAuthC
 
 ---
 
-### Task 4: Dex v2.44.0 → v2.46.0 (image, strict flags, HA shape) — its own day
+### Task 4: Dex v2.44.0 → v2.46.1 (image, strict flags, HA shape) — its own day
 
 **Files:**
 - Modify: `cluster/dex/dex.yaml`:
-  - image `ghcr.io/dexidp/dex:v2.46.0@sha256:<re-resolved>`;
+  - image `ghcr.io/dexidp/dex:v2.46.1@sha256:<re-resolved>`;
   - env `DEX_CONFIG_DISALLOW_UNKNOWN_FIELDS: "true"` and `DEX_CONTINUE_ON_CONNECTOR_FAILURE: "false"`. The comment explains: a typo or a broken connector fails the *new* pod, while `maxUnavailable: 0` keeps the old ones serving. The cost is that a WAN outage during a restart keeps Dex down rather than up without Google;
   - `strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}`;
   - `affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution` on `kubernetes.io/hostname` for `app.kubernetes.io/name: dex`. It is preferred, not required, so a cordoned node can't stall the surge pod;
@@ -457,19 +500,20 @@ def test_empty_prefix_refused():          pytest.raises(SystemExit, InboundAuthC
     - `kubectl -n dex get pdb dex` shows `ALLOWED DISRUPTIONS 1`.
 
 - [ ] **Step 1: Gate.**
-  - Task 0 Step 8 holds: #2662 has been split and nothing is merged.
+  - #2692 (Dex) and #2693 (oauth2-proxy) are open and unmerged (F4).
   - Run `cluster-snapshot`. All nodes are Ready and none is SchedulingDisabled (S5).
   - This is not the day of Task 9.
-- [ ] **Step 2: Re-resolve the digest.** Use the anonymous GHCR token for `dexidp/dex`, with an index Accept header, on `manifests/v2.46.0`. Expect `sha256:933fcd3f…2001777`; if it differs, tell Chris.
+- [ ] **Step 2: Re-resolve the digest.** Use the anonymous GHCR token for `dexidp/dex`, with an index Accept header, on `manifests/v2.46.1`. Expect `sha256:65b72ca0…ced9ab` (F3); if it differs, tell Chris.
 - [ ] **Step 3: Run the Dex local check** without the sessions flag. It must pass.
-- [ ] **Step 4: Edit, commit and push.** `dex: v2.46.0 (strict config, fail on connector error, maxUnavailable 0, PDB)`. Watch `rollout status deploy/dex` with `Monitor`. If a new pod CrashLoops, the old pods keep serving. Read its log, fix the cause (resealing per Task 9 Step 3), and do not roll back blindly.
+- [ ] **Step 4: Edit, commit and push.** `dex: v2.46.1 (strict config, fail on connector error, maxUnavailable 0, PDB)`. Then close #2692 with a comment naming the commit (F4). Watch `rollout status deploy/dex` with `Monitor`. If a new pod CrashLoops, the old pods keep serving. Read its log, fix the cause (resealing per Task 9 Step 3), and do not roll back blindly.
 - [ ] **Step 5: Verify.**
   - Run the Dex post-rollout check. Neither pod's log may warn that `grpc.tlsClientCA` is unset.
   - `kubectl get crd | grep -E 'useridentities|authsessions'` lists both.
   - Chris signs in **in a private window** (oauth2-proxy's 168 h cookie skips Dex otherwise) at:
     - an admin host (auth-admin, Google);
-    - a family host (auth-family);
-    - `family.werethemille.rs` (the family-rs gate, then the Gramps OIDC button);
+    - `family.werethemille.rs`, with the Google button on Gramps's own sign-in page (static client `gramps`; there is no oauth2-proxy in front since 2026-12-07, F5);
+    - a friends host (auth-friends) for `oauth2-proxy-friends`. An allowlist 403 after Dex returns is fine;
+    - `https://family.werethemille.rs/oauth2/start` for `oauth2-proxy-family` (F5): it must come back from Dex to `/oauth2/callback` without a Dex error;
     - `photos.chrismiller.xyz`;
     - and, with **a Microsoft account**, any one host. An allowlist 403 after Dex returns still proves the connector.
   - A Claude Code Gramps tool call works (a one-off re-auth is acceptable).
@@ -841,7 +885,7 @@ grant_types ["client_credentials"] → 400 invalid_client_metadata; 9 KiB body �
 - Produces: 1 h ID and access tokens; rotating refresh tokens with a 30-day idle and 90-day absolute limit.
 
 - [ ] **Step 0: Refresh pre-test, at the current 24 h lifetime, before anything is lowered.**
-  - `grep -c -- '--cookie-refresh' cluster/oauth2-proxy/{admin,family,family-rs}.yaml` must print `0` for each file. If so, the 168 h cookie governs the session and Dex's expiry is never consulted. If any file has the flag, stop and work out its refresh path first.
+  - `grep -c -- '--cookie-refresh' cluster/oauth2-proxy/{admin,friends,family-rs}.yaml` must print `0` for each file (`family.yaml` is gone, F5). If so, the 168 h cookie governs the session and Dex's expiry is never consulted. If any file has the flag, stop and work out its refresh path first.
   - `refresh --client-id $CONSENT_ID` must return `refresh_rotated: true`, and `call` then returns 200. That proves the MCP refresh grant (Dex refresh, then Google refresh) works before it starts to matter hourly.
   - `kubectl -n dex get refreshtokens.dex.coreos.com -o json | jq -r '[.items[].clientID] | group_by(.) | map("\(.[0]) \(length)") | .[]'` shows tokens for Claude Code's new client. If it doesn't, Claude Code is not asking for `offline_access`; stop.
   - If any refresh fails, stop: lowering would mean hourly re-logins for MCP clients.
@@ -920,13 +964,15 @@ grant_types ["client_credentials"] → 400 invalid_client_metadata; 9 KiB body �
 - Refresh tokens: 30 d idle, 90 d absolute (designer).
 - Device-code and token-exchange grants are dropped; nothing uses them (designer).
 - Claude Code reconnects with fixed `--callback-port 8976`. The only loopback rule is `loopback-port 8976 /callback` (designer).
-- #2662 is not merged until 0a is done; Task 0 splits Dex, oauth2-proxy and the mcp-jwt-auth deps out of it (Chris and designer).
+- #2662 is not merged until 0a is done; Task 0 splits Dex, oauth2-proxy and the mcp-jwt-auth deps out of it (Chris and designer). *(2026-12-22: #2662 was auto-closed; the same rule holds for #2692 and #2693, F4.)*
 
 **Still open (only Chris can answer):**
 1. **(Task 11) Canary window.** About 30 minutes with 10-minute tokens, with you at a browser and on your phone (Immich). When?
 2. **(Tasks 4 and 9) Microsoft test account.** Do you have a Microsoft account to sign in with in a private window, or should Erin (hotmail) do those two sign-ins?
 3. **(Task 10) Renaming the ChatGPT client's display name** to `chatgpt.com — ChatGPT` with one `kubectl patch`, so its consent screen names the host. OK?
 4. **(Not blocking) Something requests Dex `/auth` about 3 times a minute** (`GET 200`). Do you know what it is? If not, it is worth a look after 0a.
+5. **(F6) Patch the live validator before 0a?** #2739 (go-jose v4.1.6, build passing) closes the four go-jose advisories. The standard-library ones need the Dockerfile on `golang:1.27.5-alpine`, which no open PR does. Either way, deploying takes the usual second commit, which pins `sha-<7>@sha256:…` in `cluster/oauth2-proxy/mcp-jwt-auth.yaml`.
+6. **(F7, Task 9) The approval page.** Family see it once per app. Keep Dex's stock body under our header and footer, or ship a family-friendly `approval.html` (a fifth subPath mount) that keeps `{{ .Client }}` at the start of its line?
 
 ## Self-review notes
 
