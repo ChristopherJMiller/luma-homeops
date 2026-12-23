@@ -92,6 +92,20 @@ spec:
                 memory: 4Gi
               limits:
                 memory: 4Gi
+            # Prefer middle (Luma deploy P3, 2026-12-23): with the 4Gi request
+            # on bottom and nfs-ganesha's 5Gi on top, bottom had ~1.5 GiB of
+            # free memory requests, under the 2 GiB per-node floor. Preferred,
+            # not required, so Prometheus still schedules when middle is down.
+            # Only nodeAffinity: the chart still appends its own soft
+            # podAntiAffinity next to this block, so restating it here would
+            # render the key twice.
+            affinity:
+              nodeAffinity:
+                preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 100
+                    preference:
+                      matchExpressions:
+                        - {key: kubernetes.io/hostname, operator: In, values: [middle]}
             # Convention: every PrometheusRule for this Prometheus carries
             # `release: prometheus`, in any namespace (the chart's stock rules
             # already do). Luma's own rules still live in `prometheus`. Older
