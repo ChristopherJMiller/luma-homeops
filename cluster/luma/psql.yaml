@@ -1,0 +1,104 @@
+---
+# Luma's database (deploy plan Task 4): conversations, events, memory, the
+# cost ledger. Core is the only owner of state, so this is the one place
+# Luma's household data lives.
+#
+# Two members on the SSD pool with a synchronous standby: a remembered fact
+# or an approval that Core acknowledged must survive the primary's loss, so
+# synchronous_commit stays on here (unlike the SMR-spinner clusters, #2587).
+# WAL-G ships WAL and base backups to B2 with a key of its own
+# (galaxy-acid-luma, no deleteFiles), for point-in-time recovery; the
+# operator's nightly logical backup goes to the same prefix.
+apiVersion: acid.zalan.do/v1
+kind: postgresql
+metadata:
+  name: acid-luma
+  namespace: luma-system
+  labels:
+    app: postgresql
+    cluster: acid-luma
+  annotations:
+    # H12: Argo never prunes or deletes the database.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  enableLogicalBackup: true # nightly pg_dumpall -> B2, docs/backups.md
+  databases:
+    luma: luma_core
+  numberOfInstances: 2
+  spiloRunAsUser: 101
+  spiloRunAsGroup: 103
+  spiloFSGroup: 103
+  # No nodeAffinity: every node may hold a member (H10). The CRD (operator
+  # v1.11) has no topologySpreadConstraints, so placement on two nodes is
+  # checked after rollout instead (Task 4 Step 6).
+  postgresql:
+    version: '16'
+    parameters:
+      # SSD pool: approvals and memory writes must not be lost (H3).
+      synchronous_commit: "on"
+      archive_timeout: "300s"
+      # A stuck replication slot may hold at most 4 GB of WAL (H9).
+      max_slot_wal_keep_size: "4GB"
+      # Bind parameters carry message text: never log them.
+      log_parameter_max_length: "0"
+      log_parameter_max_length_on_error: "0"
+  patroni:
+    failsafe_mode: true
+    # H9: a synchronous standby, degrading to async rather than stopping
+    # writes when the standby is gone.
+    synchronous_mode: true
+    synchronous_mode_strict: false
+  teamId: acid
+  users:
+    luma_core: []
+    luma_conductor: []
+  volume:
+    size: 10Gi
+    storageClass: rook-ceph-block-ssd
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  env:
+    - {name: USE_WALG_BACKUP, value: "true"}
+    - {name: USE_WALG_RESTORE, value: "true"}
+    - {name: WAL_S3_BUCKET, value: galaxy-cluster-backups}
+    - {name: WAL_BUCKET_SCOPE_PREFIX, value: ""}
+    - {name: WAL_BUCKET_SCOPE_SUFFIX, value: /wal-g-1}
+    - {name: AWS_ENDPOINT, value: https://s3.us-west-004.backblazeb2.com}
+    - {name: AWS_REGION, value: us-west-004}
+    - {name: AWS_S3_FORCE_PATH_STYLE, value: "true"}
+    - {name: BACKUP_SCHEDULE, value: "15 5 * * *"}
+    - {name: BACKUP_NUM_TO_RETAIN, value: "30"}
+    - {name: WALG_PREVENT_WAL_OVERWRITE, value: "true"}
+    - name: AWS_ACCESS_KEY_ID
+      valueFrom: {secretKeyRef: {name: logical-backup-s3, key: AWS_ACCESS_KEY_ID}}
+    - name: AWS_SECRET_ACCESS_KEY
+      valueFrom: {secretKeyRef: {name: logical-backup-s3, key: AWS_SECRET_ACCESS_KEY}}
+    # Patroni REST API auth — docs/postgres.md
+    - name: PATRONI_RESTAPI_USERNAME
+      valueFrom: {secretKeyRef: {name: patroni-restapi, key: username}}
+    - name: PATRONI_RESTAPI_PASSWORD
+      valueFrom: {secretKeyRef: {name: patroni-restapi, key: password}}
+  sidecars:
+    - name: postgres-exporter
+      image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
+      ports:
+        - name: metrics
+          containerPort: 9187
+          protocol: TCP
+      env:
+        - name: DATA_SOURCE_URI
+          value: localhost:5432/postgres?sslmode=disable
+        - name: DATA_SOURCE_USER
+          value: postgres
+        - name: DATA_SOURCE_PASS
+          valueFrom:
+            secretKeyRef:
+              name: postgres.acid-luma.credentials.postgresql.acid.zalan.do
+              key: password
+        - name: PG_EXPORTER_AUTO_DISCOVER_DATABASES
+          value: 'true'

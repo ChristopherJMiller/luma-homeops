@@ -1,0 +1,23 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: postgres-acid-luma
+  namespace: luma-system
+  labels:
+    app: postgresql
+    cluster: acid-luma
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      application: spilo
+      galaxy: acid-luma
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 30s
+      path: /metrics
+      honorLabels: true
+  namespaceSelector:
+    matchNames:
+      - luma-system

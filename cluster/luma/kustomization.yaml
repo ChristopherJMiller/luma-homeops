@@ -7,6 +7,22 @@ resources:
   - namespace.yaml
   - anthropic.yaml
   - internal.yaml
+  # acid-luma (Task 4): the B2 key, the Patroni REST credentials, the
+  # cluster, its metrics and the WAL-G canary.
+  - logical-backup-s3.yaml
+  - patroni-restapi.yaml
+  - psql.yaml
+  - postgres-podmonitor.yaml
+  - walg-canary-cronjob.yaml
+patches:
+  - target: {kind: SealedSecret, name: patroni-restapi}
+    patch: |- # fail-closed dependency of every Spilo pod (D7): never prune it
+      apiVersion: bitnami.com/v1alpha1
+      kind: SealedSecret
+      metadata:
+        name: patroni-restapi
+        annotations:
+          argocd.argoproj.io/sync-options: Prune=false
 
 # Site config (Task 6), copied byte for byte from the luma repo at the
 # chart's tag (v0.1.0-rc.1); site edits are listed in docs/luma.md "Site

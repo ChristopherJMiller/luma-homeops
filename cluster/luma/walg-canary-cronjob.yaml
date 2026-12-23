@@ -1,0 +1,79 @@
+---
+# A daily check that acid-luma's WAL-G base backups are fresh (deploy plan
+# Task 4 Step 4). It lists the backups under the exact prefix Spilo writes
+# (D1) and fails when there is none or the newest is older than 36 h, so a
+# broken cron or a lost key shows as a failed Job (LumaWalgBackupStale,
+# Task 9). Read-only: the key has no deleteFiles, and backup-list only lists.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: walg-canary-acid-luma
+  namespace: luma-system
+  labels:
+    app.kubernetes.io/name: walg-canary
+    app.kubernetes.io/instance: acid-luma
+spec:
+  schedule: "0 9 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  successfulJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: walg-canary
+            app.kubernetes.io/instance: acid-luma
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsUser: 101
+            runAsGroup: 103
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: canary
+              # The operator's configured Spilo image, same digest (D18):
+              # kubectl -n postgres-operator get operatorconfiguration
+              #   postgres-operator -o jsonpath='{.configuration.docker_image}'
+              image: ghcr.io/zalando/spilo-16:3.2-p3@sha256:b59493aaba6e35c017f22954fa09548060616c8669c58ab2b368689f0ee21884
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 10m, memory: 64Mi}
+                limits: {memory: 256Mi}
+              env:
+                - {name: WALG_S3_PREFIX, value: s3://galaxy-cluster-backups/spilo/acid-luma/wal-g-1/wal/16}
+                - {name: AWS_ENDPOINT, value: https://s3.us-west-004.backblazeb2.com}
+                - {name: AWS_REGION, value: us-west-004}
+                - {name: AWS_S3_FORCE_PATH_STYLE, value: "true"}
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom: {secretKeyRef: {name: logical-backup-s3, key: AWS_ACCESS_KEY_ID}}
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom: {secretKeyRef: {name: logical-backup-s3, key: AWS_SECRET_ACCESS_KEY}}
+              command: ["/bin/bash", "-c"]
+              args:
+                - |
+                  set -euo pipefail
+                  wal-g backup-list --json > /tmp/backups.json
+                  python3 - /tmp/backups.json <<'PY'
+                  import datetime, json, re, sys
+                  raw = open(sys.argv[1]).read().strip()
+                  backups = json.loads(raw) if raw else []
+                  if not backups:
+                      print("walg-canary: no base backup")
+                      sys.exit(1)
+                  def when(b):
+                      t = b.get("time") or b.get("modify_time") or ""
+                      t = re.sub(r"\.\d+", "", t).replace("Z", "+00:00")
+                      return datetime.datetime.fromisoformat(t)
+                  newest = max(when(b) for b in backups)
+                  age = (datetime.datetime.now(datetime.timezone.utc) - newest).total_seconds() / 3600
+                  print("walg-canary: newest base backup is %.1f h old" % age)
+                  sys.exit(0 if age <= 36 else 1)
+                  PY
