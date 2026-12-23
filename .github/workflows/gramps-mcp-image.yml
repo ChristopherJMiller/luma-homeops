@@ -102,7 +102,10 @@ jobs:
       - name: Verify it refuses to start without MCP_OIDC_ISSUER
         run: |
           set -ux
-          out="$(docker run --rm "${IMAGE}:latest" 2>&1)"; status=$?
+          # Actions runs this under bash -e: catch the expected failure here, or
+          # the assignment itself would end the step before the check.
+          status=0
+          out="$(docker run --rm "${IMAGE}:latest" 2>&1)" || status=$?
           echo "$out"
           test "$status" -ne 0
           echo "$out" | grep -q "MCP_OIDC_ISSUER is required"
