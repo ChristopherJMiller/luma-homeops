@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** not started. Revised 2026-10-19 for Chris's "option B" (patched operator only, stock Spilo). Amended 2026-10-21 for `acid-luma` (the Luma deploy plan's pre-flight ruling D3).
+**Status:** not started. Revised 2026-10-19 for Chris's "option B" (patched operator only, stock Spilo). Amended 2026-10-21 for `acid-luma` (the Luma deploy plan's pre-flight ruling D3). **`acid-luma`, 2026-12-23:** created on the Patroni branch, with the env pair and `patroni-restapi` (`Prune=false`) in the CR's own commit (`94200ce3`). The audit shows 2 × `AUTH-ON`. It is not one of the clusters this plan still has to opt in.
 
 **Goal:** Every Patroni member of the seven `acid-*` clusters, and of `acid-luma` once it exists, rejects unauthenticated writes on :8008, while the postgres-operator, Patroni peers (failsafe) and `patronictl` keep working.
 

@@ -491,7 +491,7 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
   - WAL and base backups in `s3://galaxy-cluster-backups/spilo/acid-luma/wal-g-1/wal/16/` (D1), and dumps in `spilo/acid-luma/<uid>/logical_backups/`.
   - CronJob `walg-canary-acid-luma`.
 
-- [ ] **Step 1: The B2 Secret is pre-staged and pasted (D2); verify only.**
+- [x] **Step 1: The B2 Secret is pre-staged and pasted (D2); verify only.**
   - **Only if the file is absent** (Chris then pastes before Step 5; the controller pauses), write it with placeholders:
   ```bash
   umask 077; set -o noclobber
@@ -506,7 +506,7 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
   ```
   - Verify with `grep -c __PASTE_ cluster/luma/logical-backup-s3.secret.yaml`, which must print `0`.
   - Run `yq '.stringData | to_entries | .[] | .key + " len=" + (.value | length | tostring)' cluster/luma/logical-backup-s3.secret.yaml`. Expected: lengths 25 and 31 (B2's key-id and key formats). Otherwise Chris re-checks.
-- [ ] **Step 2: Write `psql.yaml`.** It has `cluster/gramps/psql.yaml`'s shape, with these differences:
+- [x] **Step 2: Write `psql.yaml`.** It has `cluster/gramps/psql.yaml`'s shape, with these differences:
   - **Identity:** `name: acid-luma`, `namespace: luma-system`, `numberOfInstances: 2`, `enableLogicalBackup: true`, `spiloRunAsUser: 101`, `spiloRunAsGroup: 103`, `spiloFSGroup: 103`.
   - **Argo:** `metadata.annotations` `argocd.argoproj.io/sync-options: Prune=false,Delete=false` (H12).
   - **Placement:** no `nodeAffinity`, because no node is excluded (H10). Check first: `kubectl get crd postgresqls.acid.zalan.do -o json | jq '[.spec.versions[] | .schema.openAPIV3Schema.properties.spec.properties | has("topologySpreadConstraints")]'`.
@@ -551,14 +551,14 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
       ```
       Expected: `username len=7`, `password len=64`. Add `- patroni-restapi.yaml` to `cluster/luma/kustomization.yaml`, with that plan's Task 3 `Prune=false` kustomize patch, verbatim. The Secret ships in the CR's own commit (Step 5), because the reference is fail-closed.
     - **Script absent, or `operator image=no`:** add nothing. `acid-luma` starts open, and the Patroni plan opts it in as its eighth cluster (its Tasks 3 and 7).
-- [ ] **Step 3: Write `postgres-podmonitor.yaml`**, the home-assistant copy with `application: spilo`, `galaxy: acid-luma`, `namespaceSelector: [luma-system]` and `release: prometheus`.
-- [ ] **Step 4: Write `walg-canary-cronjob.yaml`.**
+- [x] **Step 3: Write `postgres-podmonitor.yaml`**, the home-assistant copy with `application: spilo`, `galaxy: acid-luma`, `namespaceSelector: [luma-system]` and `release: prometheus`.
+- [x] **Step 4: Write `walg-canary-cronjob.yaml`.**
   - **Schedule and history:** `walg-canary-acid-luma`, `schedule: "0 9 * * *"`, `timeZone: Etc/UTC`, `concurrencyPolicy: Forbid`, `failedJobsHistoryLimit: 3`, `successfulJobsHistoryLimit: 1`, `ttlSecondsAfterFinished: 86400`.
   - **Pod:** `automountServiceAccountToken: false`, `runAsUser: 101`, and requests 10m/64Mi, limit 256Mi.
   - **Image:** the operator's configured Spilo image, pinned by the same digest: `kubectl -n postgres-operator get operatorconfiguration postgres-operator -o jsonpath='{.configuration.docker_image}'` (D18; today `ghcr.io/zalando/spilo-16:3.2-p3@sha256:b59493aa…`).
   - **Env:** `WALG_S3_PREFIX=s3://galaxy-cluster-backups/spilo/acid-luma/wal-g-1/wal/16` (D1: the path Spilo writes), the `AWS_*` from Step 2.
   - **Command:** `wal-g backup-list --json`, piped to `python3`, which prints only the newest backup's age in hours and exits 1 if there is no backup or the newest is older than 36 h.
-- [ ] **Step 5: Seal, pre-commit, commit, push.**
+- [x] **Step 5: Seal, pre-commit, commit, push.**
   - Gate (D2): `grep -l -e __PASTE_ -e __CHRIS_ cluster/luma/*.secret.yaml` prints nothing. Then `rm -f cluster/luma/logical-backup-s3.yaml cluster/luma/patroni-restapi.yaml && KUBECONFIG=/tmp/galaxy-kubeconfig nix develop --command ./sign.sh`.
   - Expected, exactly: `cluster/luma/logical-backup-s3.secret.yaml`, `cluster/luma/registry.secret.yaml` (pre-staged for Task 5: `rm -f cluster/luma/registry.yaml` at once, never staged), plus `cluster/luma/patroni-restapi.secret.yaml` on the Patroni branch. No `FAIL` or `SKIP`. Any other path: stop.
   - Then the `\0GITCRYPT` check, then `pre-commit run --files cluster/luma/*`.
@@ -569,17 +569,17 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
     git commit -m "luma: acid-luma on SSD, sync standby, WAL-G PITR with a dedicated key, backup canary"
     git push
     ```
-- [ ] **Step 6: Verify the cluster** with `Monitor`.
+- [x] **Step 6: Verify the cluster** with `Monitor`.
   - `kubectl -n luma-system get postgresql acid-luma` → `Running`.
   - `kubectl -n luma-system get pods -l application=spilo,galaxy=acid-luma -o wide` → two pods on **two different nodes**. Any of the three may be used (H10). `application=spilo` keeps the logical-backup Job pods, which also carry `galaxy=`, out of the list (D18).
     - **If both pods share a node:** the sync standby shares the primary's failure domain. Record it, and with Chris's OK (the controller pauses here), `kubectl -n luma-system delete pod <the replica>` (S2 item 9). Delete the replica only, found with `-l application=spilo,galaxy=acid-luma,spilo-role=replica`, and never the primary.
     - Its RBD volume can attach anywhere, so the scheduler's spreading re-places it. `Monitor` until it is Running, then re-check that the nodes differ.
     - If it lands on the same node again, stop and report: the other nodes lack room (P3a).
   - PVCs are Bound on `rook-ceph-block-ssd`.
-- [ ] **Step 7: Find the primary and check the sync standby.** Every later exec uses `$P`, never `acid-luma-0` by name.
+- [x] **Step 7: Find the primary and check the sync standby.** Every later exec uses `$P`, never `acid-luma-0` by name.
   - Run `P=$(kubectl -n luma-system get pod -l application=spilo,galaxy=acid-luma,spilo-role=master -o name)`.
   - Run `kubectl -n luma-system exec "$P" -c postgres -- patronictl list`. Expected: one `Leader` and one **`Sync Standby`**, with lag 0.
-- [ ] **Step 8: Verify WAL-G.** The container already runs as uid 101, so there is **no `su`** (the root branch below is the one exception, for the manual base backup).
+- [x] **Step 8: Verify WAL-G.** The container already runs as uid 101, so there is **no `su`** (the root branch below is the one exception, for the manual base backup).
   - **Archiving:** `kubectl -n luma-system exec "$P" -c postgres -- psql -U postgres -Atc "select pg_switch_wal(); select archived_count, failed_count from pg_stat_archiver"`. Expected: `archived_count ≥ 1` within a minute, and `failed_count = 0`.
   - **Envdir:** `kubectl -n luma-system exec "$P" -c postgres -- sh -c 'ls /run/etc/wal-e.d/env; cat /run/etc/wal-e.d/env/WALG_S3_PREFIX; cat /run/etc/wal-e.d/env/WALG_DELTA_MAX_STEPS 2>/dev/null || echo delta=unset'`. Expected:
     - names only, plus the path `s3://galaxy-cluster-backups/spilo/acid-luma/wal-g-1/wal/16` (D1), equal to the canary's `WALG_S3_PREFIX`;
@@ -607,14 +607,26 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
   - **First base backup**, by hand: `kubectl -n luma-system exec "$P" -c postgres -- envdir /run/etc/wal-e.d/env /scripts/postgres_backup.sh /home/postgres/pgdata/pgroot/data`, then `… -- envdir /run/etc/wal-e.d/env wal-g backup-list`. Expected: one `base_…` line.
     - **On the root branch, run both as `postgres` (D13):** `kubectl -n luma-system exec "$P" -c postgres -- su postgres -s /bin/sh -c 'envdir /run/etc/wal-e.d/env /scripts/postgres_backup.sh /home/postgres/pgdata/pgroot/data'`, then `… -- su postgres -s /bin/sh -c 'envdir /run/etc/wal-e.d/env wal-g backup-list'`. The script's `psql` connects as the OS user, so as root it fails ("Recovery state unknown", exit 1). Cron runs it as `postgres` already.
   - **From the laptop,** with Chris's existing B2 auth: `nix develop --command backblaze-b2 ls --recursive b2://galaxy-cluster-backups/spilo/acid-luma/wal-g-1/wal/16/ | head`. Expected: `basebackups_005/` and `wal_005/` objects under `wal/16/`.
-- [ ] **Step 9: Check Patroni REST auth (read-only; D3).**
+- [x] **Step 9: Check Patroni REST auth (read-only; D3).**
   - Run `kubectl -n luma-system exec "$P" -c postgres -- python3 -c 'import yaml; c = yaml.safe_load(open("/run/postgres.yml")); print("restapi_auth", "authentication" in c.get("restapi", {}))'`, and, if the script exists, `scripts/check-patroni-restapi.sh --cluster luma-system/acid-luma`.
   - **Patroni branch (Step 2):** expected `restapi_auth True` and 2 × `AUTH-ON`. Anything else: stop and report, because the CR references a Secret its pods need.
   - **Open branch:** expected `restapi_auth False` (2 × `OPEN` if the script exists). Any pod can then call Patroni's write endpoints on :8008 (switchover, restart, config). The fix is that plan's, not inline here: it opts `acid-luma` in as its eighth cluster (Secret in its Task 3, roll in its Task 7). This step gates nothing; phase 1 proceeds.
   - Either way, record the branch and the result in that plan's Status and in `docs/luma.md` "Operations (phase 1)" (Task 11).
-- [ ] **Step 10: Verify the CronJobs and the canary.**
+- [x] **Step 10: Verify the CronJobs and the canary.**
   - `kubectl -n luma-system get cronjob logical-backup-acid-luma walg-canary-acid-luma`: both exist.
   - `kubectl -n luma-system create job --from=cronjob/walg-canary-acid-luma walg-canary-first`, then `Monitor` to `Complete`. Its log is one line with the age in hours.
+- **Done 2026-12-23 (Steps 1–10), `94200ce3`.**
+  - **Branches:** Patroni (`operator image=ok`), so the CR carries the env pair, and the `patroni-restapi` SealedSecret ships with the kustomize `Prune=false` patch. The CRD has no `topologySpreadConstraints` (`[false]`), so none was added. Cron runs as `postgres` (uid 101), so there is no root branch.
+  - **Seal:** `sign.sh` touched exactly `logical-backup-s3`, `patroni-restapi` and `registry`. The registry's sealed copy was removed unstaged; it waits for Task 5. Both committed `.secret.yaml` files start `\0GITCRYPT`.
+  - **Cluster:** Running at 03:27 UTC. Members `acid-luma-0` (Leader, bottom) and `acid-luma-1` (Sync Standby, middle, lag 0) are on two nodes. PVCs are Bound on `rook-ceph-block-ssd`, 10Gi. Credential Secrets for `luma-core` and `luma-conductor` have keys `password,username`. Argo `luma` is Synced/Healthy at `94200ce3`.
+  - **WAL-G:**
+    - `pg_stat_archiver` shows 7 archived and 0 failed.
+    - The envdir prefix equals the canary's (D1). `WALG_PREVENT_WAL_OVERWRITE` is listed, and delta is unset.
+    - The crontab has `15 5 * * *` `postgres_backup.sh`.
+    - `backup-list` shows `base_…04` (03:26:57, Spilo's bootstrap backup) and `base_…07` (03:28:33, the manual one). So Step 11 looks for a **third** line, modified after 05:15 UTC.
+    - The laptop `backblaze-b2 ls` was not run (no B2 CLI auth here). The canary's `wal-g backup-list`, run with the dedicated key against the same prefix, shows the objects are in B2.
+  - **Step 9:** `restapi_auth True`, and 2 × `AUTH-ON` (all `ok`). Task 11 copies this into `docs/luma.md`.
+  - **Step 10:** both CronJobs exist; `logical-backup-acid-luma` is at the operator's `30 00 * * *`. `walg-canary-first` succeeded, logging "newest base backup is 0.0 h old". No FailedCreate events.
 - [ ] **Step 11 (the next day): the second base backup.** `wal-g backup-list` (as `postgres` on the root branch, D13) shows **two** `base_…` lines, the newer made by cron after 05:15 UTC. Also check that the first nightly `logical-backup-acid-luma` run succeeded. A missing second backup is a Review Focus 3 failure: stop and fix it before Task 12.
 
 ### Task 5: Core's Secrets and the Dex static client `luma-core`
