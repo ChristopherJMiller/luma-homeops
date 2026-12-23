@@ -179,6 +179,25 @@ From the pre-flight scan (`.superpowers/sdd/2026-10-18-luma-phase1-deploy/prefli
 - **D19** (F23, F24): product Task 15 sends HSTS when `LUMA_PUBLIC_URL` is https; L5 keeps the binding-error fixture a substring of the live text. Touches 3 Step 3.
 - **D21** (2026-12-22, Chris, at the key paste): **one gateway key and an account spend limit.** Chris made one personal Developer key, `luma-gateway` (Default workspace, expires 2027-12-22), and it fills both `ANTHROPIC_KEY_INTERACTIVE` and `ANTHROPIC_KEY_CI`. The Console sets no spend limit per key, so the account's monthly limit is **$170** instead of the $150/$20 workspace limits; Core's $150 cap stays. CI spend is no longer separate at Anthropic, and an exhausted account stops chat and evals together. The reconcile compares that key's cost with the whole ledger (product S45, `usageReconcile.keys: {luma-all: luma-gateway}`) and reads the day before yesterday. Touches Goal, Fixed values, 1, 2, 3, 7 Steps 2 and 9, 9 (dashboard), 10 Step 6, 11 (rotation), rollback, Spec coverage, Open questions.
 - **D20** (F25, F28): Task 7's headroom is ≥ 3.3 GiB; the drill explains count deficits by deletes after T. Touches 7 Step 1, 12 Step 3.
+- **D22** (2026-12-23, Chris): **the usage reconcile is deferred.** Chris's Console account is an individual account, and the Admin API is not available to those. Anthropic's docs say "an individual Claude Console account can't create an Admin API key", and an account must first "set up an organization" (platform.claude.com/manage-claude/admin-api). The cost endpoints also refuse workspace-scoped keys, which rules out `luma-gateway`. So nothing can read Anthropic's figure yet.
+  - **What changes:**
+    - Task 7 renders `usageReconcile.enabled: false`, so there is no reconcile CronJob and no `luma-anthropic-admin` Secret.
+    - The placeholder file is renamed to `cluster/luma/anthropic-admin.secret.yaml.deferred`. `sign.sh` and the seal gates glob `*.secret.yaml`, so they no longer see it.
+    - Task 1 Step 3 and Task 7 Step 9 wait for this.
+    - `LumaLedgerDrift` and `LumaUsageReconcileStale` (Task 9) have no series, so they stay silent. "Silent" here means not running, not healthy.
+  - **What still guards spend:**
+    - Core's ledger and its $150 cap, with the 80 % warning;
+    - the gateway's own cost metrics;
+    - the $170 account limit (D21);
+    - comparing the Console's usage page by eye.
+  - **To turn it on later:**
+    1. Set up an organization in the Console.
+    2. Create the Admin key `luma-usage-reconcile`.
+    3. Rename the file back, paste the key, and run Task 2 Steps 5 and 7 for it.
+    4. Add `anthropic-admin.yaml` to the kustomization.
+    5. Set `usageReconcile.enabled: true`.
+    6. Run Task 7 Step 9.
+  - Touches 1 Step 3, 2 (anthropic-admin), 7 values and Step 9, 9 (the two alerts), 13.
 
 Product-plan seam items (D7, D8, D10, D18, D19) are written into `~/Repos/luma/docs/plans/phase-1-lean-chat.md`.
 
@@ -239,7 +258,7 @@ There is no `luma-vault` Secret in phase 1. The connections vault key arrives wi
 
 - [x] **Step 1 (Chris): set the account's monthly spend limit to $170** (D21; the Console sets none per key). *Done 2026-12-22.*
 - [ ] **Step 2 (Chris): create one API key, `luma-gateway`,** scoped to one workspace (not the organization; an organization-scoped key would need `anthropic-workspace-id` on every request), and save it in the password manager. *Created 2026-12-22 in the Default workspace, expiring 2027-12-22; renamed `luma-gateway` the same day (Chris confirmed), the name the reconcile looks up (Task 7 Step 2).*
-- [ ] **Step 3 (Chris): create the org Admin key** `luma-usage-reconcile` (Console → Settings → Admin keys; this needs the org admin role), and save it in the password manager. It is mounted by one CronJob only (H13).
+- [ ] **Step 3 (Chris): create the org Admin key** `luma-usage-reconcile` (Console → Settings → Admin keys; this needs the org admin role), and save it in the password manager. It is mounted by one CronJob only (H13). *Deferred (D22): an individual account has no Admin keys.*
 - [ ] **Step 4 (Chris): create the B2 key** `galaxy-acid-luma`:
   - bucket `galaxy-cluster-backups`, name prefix `spilo/acid-luma/`;
   - capabilities `listBuckets,listFiles,readFiles,writeFiles`, **without `deleteFiles`**;
@@ -806,7 +825,7 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
       nightlySchedule: "40 5 * * *"
       weeklySchedule: "10 6 * * 1"
     usageReconcile:
-      enabled: true
+      enabled: false   # D22: deferred until the Console account is an organization
       schedule: "30 7 * * *"
       timeZone: Etc/UTC
       adminKeySecretName: luma-anthropic-admin
@@ -851,7 +870,7 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
     | kubectl apply -f -
   ```
   The `args` are **replaced, not appended**. `Monitor` to completion. Expected: exit 0, and every guard target reported as denied (ids only).
-- [ ] **Step 9: First usage reconcile (D10).** The CronJob's container is `command: ["/luma-core"]`, `args: ["usage-reconcile"]` (product C8), and the default day is two days back, UTC (product S45), so the spike day needs a one-off with `args` **replaced**:
+- [ ] **Step 9: First usage reconcile (D10).** *Deferred (D22).* The CronJob's container is `command: ["/luma-core"]`, `args: ["usage-reconcile"]` (product C8), and the default day is two days back, UTC (product S45), so the spike day needs a one-off with `args` **replaced**:
   1. The spike day (Task 3's UTC date, from §L):
      ```bash
      kubectl -n luma-system create job --from=cronjob/luma-usage-reconcile luma-usage-reconcile-spikeday --dry-run=client -o yaml \
