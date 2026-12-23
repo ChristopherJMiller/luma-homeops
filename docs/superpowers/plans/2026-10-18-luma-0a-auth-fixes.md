@@ -269,13 +269,19 @@ def test_claims_summary_redacts():
   4. `as_metadata_urls(authorization_servers[0])`, where the first 200 wins.
 - [x] **Step 4: Run the tests and watch them pass.** Same command. Expected: 4 passed.
 - [x] **Step 5: Commit and push.** `nix develop -c git commit -m "tools: mcp-probe, a stdlib OAuth/MCP probe for the 0a verifications"`.
-- [ ] **Step 6: Reproduce live problem 4.** *(Reproduced read-only on 2026-12-22 (F2); run it again on the day.)* `nix develop -c python3 tools/mcp-probe/mcp_probe.py discover`. Expected: exit 1, with `authorization_server: "https://mcp.chrismiller.xyz/"` and `issuer: "https://dex.chrismiller.xyz"`.
-- [ ] **Step 7: The spike, with no registration (M1; Chris does the browser step).**
+- [x] **Step 6: Reproduce live problem 4.** *(Reproduced read-only on 2026-12-22 (F2); run it again on the day.)* `nix develop -c python3 tools/mcp-probe/mcp_probe.py discover`. Expected: exit 1, with `authorization_server: "https://mcp.chrismiller.xyz/"` and `issuer: "https://dex.chrismiller.xyz"`.
+- [x] **Step 7: The spike, with no registration (M1; Chris does the browser step).**
   - Run `login --client-id M4HNWEXI6EFRW7EXBJFYENJVL2 --port 64336 --authorize-url https://dex.chrismiller.xyz/auth`. That is the existing public client, on its registered loopback port; Dex accepts only that exact redirect (finding 14).
   - Note: Dex keeps one refresh token per (user, client), so this login replaces any refresh token Claude Code holds for M4HN. Finding 7 says there are none.
-- [ ] **Step 8: Decide.** Take **Path A** and continue with Task 2 if `aud == "M4HNWEXI6EFRW7EXBJFYENJVL2"` (a string or a one-element list), or if `aud` has several entries with `azp` equal to it. Otherwise take **Branch B** (below). Expected: Path A.
+- [x] **Step 8: Decide.** Take **Path A** and continue with Task 2 if `aud == "M4HNWEXI6EFRW7EXBJFYENJVL2"` (a string or a one-element list), or if `aud` has several entries with `azp` equal to it. Otherwise take **Branch B** (below). Expected: Path A.
   - Also record `lifetime_s` (≈86400) and `has_refresh_token`. If the latter is false, Google refused offline access; stop and look into it before Task 11.
-- [ ] **Step 9: Prove the probe end to end.** `call --client-id M4HNWEXI6EFRW7EXBJFYENJVL2` should return 200. The negative check ("a token for another client is rejected") needs a non-facade token, and none can be had without registering, so it waits for Task 12, when M4HN is retired.
+- [x] **Step 9: Prove the probe end to end.** `call --client-id M4HNWEXI6EFRW7EXBJFYENJVL2` should return 200. The negative check ("a token for another client is rejected") needs a non-facade token, and none can be had without registering, so it waits for Task 12, when M4HN is retired.
+
+- **Steps 6–9 run 2026-12-23. The decision is Path A.**
+  - **Step 6:** `discover` exits 1: `authorization_server` is `https://mcp.chrismiller.xyz/` and `issuer` is `https://dex.chrismiller.xyz`.
+  - **Step 7:** Chris signed in with Google, in Firefox on devbox's xrdp desktop, so the loopback callback needed no tunnel. The first probe run had timed out after its default 30 minutes, so it was rerun with `--timeout 43200`.
+  - **Step 8:** `aud` is `"M4HNWEXI6EFRW7EXBJFYENJVL2"`, a plain string, and `azp` is null. `lifetime_s` is 86400 and `has_refresh_token` is true. `jti` and `sid` are both false. The summary was read from the access token, which Dex issues as a JWT.
+  - **Step 9:** `call --client-id M4HN…` returned 200. The token store is `/run/user/1000/mcp-probe/`, mode 700, with the file at 600.
 
 ---
 
