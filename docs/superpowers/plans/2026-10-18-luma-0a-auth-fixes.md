@@ -337,7 +337,7 @@ Branch B replaces the audience rule in Tasks 2 and 3 and the metadata in Tasks 5
   - `func challenge(cfg config, forwardedURI string, err error) (status int, wwwAuthenticate string)`. When it emits `resource_metadata`, that parameter comes **last**.
 - Produces: `testdata/list-vectors.json`, shape `{"cases":[{"name","fold","text","want":[…]}],"permits":[{"list","email","want"}]}`. Task 3's Python tests consume the same file.
 
-- [ ] **Step 1: Write the failing tests.** Tokens are signed in-test (RS256) with go-jose. The verifier is `oidc.NewVerifier(iss, &oidc.StaticKeySet{PublicKeys: …}, &oidc.Config{SkipClientIDCheck: true})`.
+- [x] **Step 1: Write the failing tests.** Tokens are signed in-test (RS256) with go-jose. The verifier is `oidc.NewVerifier(iss, &oidc.StaticKeySet{PublicKeys: …}, &oidc.Config{SkipClientIDCheck: true})`.
 
 ```go
 // list-vectors.json cases (TestListVectors iterates them):
@@ -369,19 +369,19 @@ errNotAllowlisted → 403, ""          errInvalidToken, "/other" → 401, `Beare
 // PUBLIC_BASE_URL "https://mcp.chrismiller.xyz/" → "https://mcp.chrismiller.xyz"; unreadable grandfathered file → empty set, no error
 ```
 
-- [ ] **Step 2: Run the tests and watch them fail.** `nix develop -c sh -c 'cd images/mcp-jwt-auth && go test ./...'`. Expected: undefined symbols.
-- [ ] **Step 3: Implement.**
+- [x] **Step 2: Run the tests and watch them fail.** `nix develop -c sh -c 'cd images/mcp-jwt-auth && go test ./...'`. Expected: undefined symbols.
+- [x] **Step 3: Implement.**
   - `/auth` calls `authorizeBearer` with `prefixChecker(cfg)`. On success it returns 202 with `X-Auth-Request-Email`.
   - On error it writes `challenge(...)` and a JSON `{"error": …}`. It reads `X-Forwarded-Uri` only to choose among the configured resources.
   - Log the decision, the reason and the client id. Never log the token or the email.
-- [ ] **Step 4: Run the tests and watch them pass.** Same command.
-- [ ] **Step 5: Mirror check.** Run `scripts/mirror-mcp-grandfathered.sh` twice. The first run writes the gramps copy and exits 1. The second run exits 0 and leaves `git status` clean for that file.
-- [ ] **Step 6: Commit and publish.**
+- [x] **Step 4: Run the tests and watch them pass.** Same command.
+- [x] **Step 5: Mirror check.** Run `scripts/mirror-mcp-grandfathered.sh` twice. The first run writes the gramps copy and exits 1. The second run exits 0 and leaves `git status` clean for that file.
+- [x] **Step 6: Commit and publish.**
   - `git add images/mcp-jwt-auth scripts/mirror-mcp-grandfathered.sh cluster/oauth2-proxy/mcp-grandfathered-clients.txt cluster/gramps/mcp-grandfathered-clients.txt .pre-commit-config.yaml`
   - `nix develop -c git commit -m "mcp-jwt-auth: require a facade-created audience; 401s carry resource_metadata; one grandfathered list"`, then push.
   - Wait for `mcp-jwt-auth image` with `Monitor` (`gh run watch`).
   - Resolve the digest of `sha-$(git rev-parse --short=7 HEAD)`. Get an anonymous GHCR token from `https://ghcr.io/token?scope=repository:christopherjmiller/mcp-jwt-auth:pull`, `curl -sI` the manifest with `Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json`, and read `docker-content-digest`.
-- [ ] **Step 7: Pin and configure (second commit).**
+- [x] **Step 7: Pin and configure (second commit).**
   - Add the two configMapGenerators.
   - In `mcp-jwt-auth.yaml`:
     - set `image: …:sha-<7>@sha256:<digest>`;
@@ -395,7 +395,17 @@ errNotAllowlisted → 403, ""          errInvalidToken, "/other" → 401, `Beare
   - Chris's Claude Code runs one Gramps read tool, and it works.
   - Re-run the snapshot to `edge-2.txt` and diff it against `edge-0.txt`. Only the two `/gramps/mcp` challenge lines may change.
   - The govulncheck gate (F6). This repo's dev shell has no govulncheck, so run `nix shell nixpkgs#go nixpkgs#govulncheck -c sh -c 'cd images/mcp-jwt-auth && CGO_ENABLED=0 govulncheck ./...'` (without `CGO_ENABLED=0` it stops, looking for gcc). It must list no module finding (go-jose, go-oidc). Its standard-library findings are for the shell's Go, not the image's, so each must say `Fixed in: go1.27.N` with N at or below the Dockerfile's patch.
-- [ ] **Step 9: Docs.** In `docs/gramps.md`, replace "Audience is deliberately unchecked" with the facade-client rule: the grandfathered file and its mirror, the `mcp-` prefix, the azp rule, and that Task 5 adds the Dex-side check. Add `tools/mcp-probe` to Commands. Commit `docs: MCP audience rule`.
+- [x] **Step 9: Docs.** In `docs/gramps.md`, replace "Audience is deliberately unchecked" with the facade-client rule: the grandfathered file and its mirror, the `mcp-` prefix, the azp rule, and that Task 5 adds the Dex-side check. Add `tools/mcp-probe` to Commands. Commit `docs: MCP audience rule`.
+
+- **Done 2026-12-23**, apart from Step 8's Claude Code read, which waits for Chris.
+  - **Commits:** `9ac30272` (code), `1cb373ad` (pin `sha-9ac3027@sha256:9ee32b89…`), and the Step 9 docs commit.
+  - **Tests:** the Step 1 tables plus parity cases: multi-aud with a facade `azp`, a grandfathered id in the wrong case, `Basic` auth, no email, and a handler test that the log never holds a token or an email. Seven mutations were tried, and each failed a test.
+  - **Step 8:**
+    - The new pods log `resources=/gramps/mcp client_prefix=mcp- grandfathered=2`.
+    - `call --no-token` gives 401 `Bearer scope="openid email profile offline_access", resource_metadata="…/gramps/mcp"`. `call --client-id M4HN…` gives 200, logged as `allowed client_id=M4HN…`.
+    - `edge-2.txt` against `edge-0.txt`: only the two `/gramps/mcp` challenge lines changed.
+    - govulncheck found no module findings. The four standard-library ones (shell go1.27.4) are all fixed in go1.27.5, the Dockerfile's version.
+  - **Deviation:** the plan's `go.mod` says "keeps go 1.26", but it was `go 1.25`, so it was raised to 1.26.
 
 ---
 

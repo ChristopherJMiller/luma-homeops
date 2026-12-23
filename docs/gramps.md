@@ -230,8 +230,23 @@ issued elsewhere and implements no DCR.
 `jwt.ParseString(raw, jwt.WithKeySet(jwks))` — no audience, no user check — and Dex
 authenticates anyone. Published that way on 2026-09-26, this endpoint made the
 family tree world-readable until the route was pulled the next day. So
-`images/mcp-jwt-auth` sits in front and requires the token's `email` claim to be on
-the family allowlist, mounting the **same Secret** as the browser tiers.
+`images/mcp-jwt-auth` sits in front and checks two things:
+
+- **Whose client.** The token's client must be one the registration facade made
+  (an id starting `mcp-`), or one of the grandfathered ids in
+  `cluster/oauth2-proxy/mcp-grandfathered-clients.txt`, clients registered before
+  the facade existed. The client is the token's `aud`, or its `azp` when there are
+  several audiences, which is Dex's own rule. A token Dex issued to Immich or an
+  oauth2-proxy tier therefore opens nothing here. That file is the list of record:
+  `scripts/mirror-mcp-grandfathered.sh` copies it to `cluster/gramps/` for
+  gramps-mcp's own check, and pre-commit keeps the copy in step.
+- **Whose email.** The verified `email` claim must be on the family allowlist,
+  mounting the **same Secret** as the browser tiers.
+
+A bad or foreign token is a 401 whose `WWW-Authenticate` names the protected
+resource metadata, so a client can find where to sign in. A stranger's valid token
+is a 403. The prefix is only a name. 0a Task 5 adds the Dex-side check that an
+`mcp-` client really is one the facade made.
 
 > **Any new MCP path must carry `oauth2-proxy-mcp-jwt-auth@kubernetescrd`.** There
 > is no catch-all `/` route, so a new server is simply unreachable until its path
@@ -342,8 +357,12 @@ nix develop -c kubectl -n gramps exec acid-gramps-0 -c postgres -- \
 nix develop -c kubectl -n gramps exec deploy/grampsweb -c grampsweb -- \
   sh -c 'for d in /root/.gramps/grampsdb/*/; do cat "$d/name.txt"; cat "$d/database.txt"; done'
 
-# MCP: who was denied, and why
+# MCP: who was denied, and why (decision, reason and client id; never the email)
 nix develop -c kubectl -n oauth2-proxy logs -l app.kubernetes.io/name=mcp-jwt-auth --tail=20
+
+# MCP as a client sees it: discovery, then an unauthenticated call (never prints a token)
+nix develop -c python3 tools/mcp-probe/mcp_probe.py discover
+nix develop -c python3 tools/mcp-probe/mcp_probe.py call --no-token
 
 # which MCP clients have registered
 nix develop -c kubectl -n dex get oauth2clients
