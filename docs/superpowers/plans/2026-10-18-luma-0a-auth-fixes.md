@@ -84,6 +84,12 @@ Re-checked on 2026-12-22 against the repo, GitHub and the public endpoints. The 
   - S6: commits are now GPG-signed by the devbox git config. If signing fails, ask Chris to run `gpg-unlock`; never bypass it.
   - hyprmcp v0.4.0 (2025-12-16) is still the latest release, so findings 6 and 12 hold. Its Dex client cert expires on 2027-09-26.
 
+- **Task 0 Steps 1, 2 and 6 run 2026-12-23.**
+  - The gate passed: Ceph WARN noise only, and all six apps Synced and Healthy (the Prometheus app is named `kube-prometheus-stack`). #2692 and #2693 are open.
+  - The DCR clients are exactly finding 8's two, and there are 0 refresh tokens.
+  - The baseline `edge-0.txt` matches every expected MCP line. `nix-shell -p` needs a nixpkgs channel, which devbox lacks, so it was run as `nix shell nixpkgs#openssl nixpkgs#jq nixpkgs#curl -c ./edge-snapshot.sh`.
+  - Task 1 Step 6 reproduced problem 4 again: exit 1.
+
 ## Global Constraints
 
 - Dex target: `ghcr.io/dexidp/dex:v2.46.1` (F3). The index digest on 2026-12-22 was `sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab`; re-resolve it before pinning.
@@ -162,11 +168,11 @@ Re-checked on 2026-12-22 against the repo, GitHub and the public endpoints. The 
 - Produces: `edge-snapshot.sh` output ends with one line per MCP probe: `<METHOD> <host><path> <status> loc=<url> [<www-authenticate>] body=<jq -cS of /.well-known/* bodies>`. Later tasks diff against `$SCRATCH/edge-0.txt`. The usage becomes `nix-shell -p openssl jq --run ./edge-snapshot.sh`.
 - Produces: the pre-commit hook id `no-static-mcp-client`.
 
-- [ ] **Step 1: Cluster gate.**
+- [x] **Step 1: Cluster gate.**
   - Run the `cluster-snapshot` skill. Ceph must show its usual HEALTH_WARN noise or better; on HEALTH_ERR, stop and ask Chris.
   - Argo `dex`, `oauth2-proxy`, `mcp-gateway`, `gramps`, `traefik` and `prometheus-stack` must be Synced/Healthy.
   - `gh pr view 2692 --json state --jq .state` (Dex) and `gh pr view 2693 --json state --jq .state` (oauth2-proxy) must each be `OPEN`, not `MERGED` (F4).
-- [ ] **Step 2: Record the DCR clients and refresh tokens, without secrets.**
+- [x] **Step 2: Record the DCR clients and refresh tokens, without secrets.**
   - `nix develop -c kubectl -n dex get oauth2clients -o json | jq -r '.items[] | [.metadata.name,.id,.name,.public,(.redirectURIs|join(",")),((.trustedPeers//[])|join(","))] | @tsv'`. Expected: exactly the two ids in finding 8. If there are more, show them to Chris before continuing.
   - `kubectl -n dex get refreshtokens.dex.coreos.com --no-headers | wc -l` should be `0`, or the count noted.
 - [x] **Step 3: Renovate gates.** *(Done in `fd308a10`.)* Edit by hand, keeping the file's formatting (renovate-triage skill, "Adding a gate").
@@ -191,7 +197,7 @@ Re-checked on 2026-12-22 against the repo, GitHub and the public endpoints. The 
     - `GET mcp.chrismiller.xyz /oauth/authorize`
   - For each, print the status and the redirect with `state=` stripped, and the full `www-authenticate` header (no `cut`). For `/.well-known/*`, also print the body as `jq -cS .`, or `body=<non-json>` when it isn't JSON.
   - Update the usage line in the script and in `SKILL.md`. Add one sentence under "Regression test": the MCP block exists, and its bodies must be read, not just diffed.
-- [ ] **Step 6: Capture the baseline.**
+- [x] **Step 6: Capture the baseline.**
   - Run `cd .claude/skills/edge-ingress && nix-shell -p openssl jq --run ./edge-snapshot.sh > $SCRATCH/edge-0.txt`.
   - Expected MCP lines:
     - both `/gramps/mcp` lines: 401 with `Bearer error="invalid_token"`;
