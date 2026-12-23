@@ -8,8 +8,13 @@
 #
 # Why this exists rather than a third oauth2-proxy instance: oauth2-proxy can
 # validate bearer JWTs and apply an email allowlist, but it requires the token's
-# audience to match a configured value, and MCP clients register dynamically so
-# each holds a fresh random client id. See the package comment in main.go.
+# audience to match one configured value, and MCP clients register dynamically so
+# each holds a fresh client id. See the package comment in main.go.
+#
+# The audience IS checked, by rule rather than by value (0a Task 2): the token's
+# client must be one the registration facade made (CLIENT_ID_PREFIX) or one of
+# the grandfathered ids in cluster/oauth2-proxy/mcp-grandfathered-clients.txt,
+# so a token Dex issued to Immich or an oauth2-proxy tier opens nothing here.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -37,7 +42,7 @@ spec:
       containers:
         - name: mcp-jwt-auth
           # Pinned by digest-bearing tag from .github/workflows/mcp-jwt-auth.yml.
-          image: ghcr.io/christopherjmiller/mcp-jwt-auth:sha-683a84a@sha256:2f8abfbacce6ddc3f8b5b1e9eb9c19854678001753f4546592d63328d83a08da
+          image: ghcr.io/christopherjmiller/mcp-jwt-auth:sha-9ac3027@sha256:9ee32b893e80359dc640ae1a0d20fdf24da99090d264be687cc68267f9cc70da
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -50,12 +55,25 @@ spec:
               value: /etc/mcp-jwt-auth/emails
             - name: ADDR
               value: :4181
+            # 401s name this resource's metadata (RFC 9728), so MCP clients can
+            # discover where to sign in.
+            - name: PUBLIC_BASE_URL
+              value: https://mcp.chrismiller.xyz
+            - name: MCP_RESOURCES
+              value: /gramps/mcp
+            - name: CLIENT_ID_PREFIX
+              value: mcp-
+            - name: GRANDFATHERED_CLIENTS_FILE
+              value: /etc/mcp-clients/grandfathered
           ports:
             - name: http
               containerPort: 4181
           volumeMounts:
             - name: emails
               mountPath: /etc/mcp-jwt-auth
+              readOnly: true
+            - name: grandfathered
+              mountPath: /etc/mcp-clients
               readOnly: true
           livenessProbe:
             httpGet:
@@ -81,6 +99,11 @@ spec:
             items:
               - key: emails
                 path: emails
+        # Read at start-up only; the generated name is hashed, so a change to
+        # the list rolls this Deployment.
+        - name: grandfathered
+          configMap:
+            name: mcp-grandfathered-clients
 ---
 apiVersion: v1
 kind: Service
@@ -100,8 +123,9 @@ spec:
 # Single middleware, no errors partner — and that asymmetry is the point. Every
 # other gate in this cluster pairs `errors` with `auth` to turn a 401 into a
 # sign-in redirect for a browser. An MCP client cannot follow a redirect, so a
-# flat 401 is the correct answer; the gateway's own WWW-Authenticate header is
-# what tells the client where to get a token.
+# 401 is the correct answer: Traefik returns mcp-jwt-auth's own response, whose
+# WWW-Authenticate names the resource metadata that tells the client where to
+# get a token.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:

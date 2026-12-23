@@ -21,3 +21,8 @@ configMapGenerator:
   - name: oauth2-proxy-templates
     files:
       - templates/error.html
+  # mcp-jwt-auth's grandfathered MCP client ids (0a Task 2); the file is the
+  # list of record. Hashed name, so a change rolls mcp-jwt-auth.
+  - name: mcp-grandfathered-clients
+    files:
+      - grandfathered=mcp-grandfathered-clients.txt

@@ -30,3 +30,10 @@ patches:
         name: patroni-restapi
         annotations:
           argocd.argoproj.io/sync-options: Prune=false
+# The grandfathered MCP client ids for gramps-mcp's own bearer check (0a Task
+# 3), generated from cluster/oauth2-proxy/mcp-grandfathered-clients.txt by
+# scripts/mirror-mcp-grandfathered.sh. Unused until 0a Task 7 mounts it.
+configMapGenerator:
+  - name: gramps-mcp-grandfathered-clients
+    files:
+      - grandfathered=mcp-grandfathered-clients.txt
