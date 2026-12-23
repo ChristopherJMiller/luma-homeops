@@ -719,13 +719,20 @@ The pod finishes when the probe exits. The script builds a synthetic system prom
   - ConfigMap `luma-config`, with flat keys `luma.agent.md`, `deep-think.agent.md` and `models.yaml`.
   - ConfigMap `luma-evals`, one key per eval file, `<agent>-<name>.yaml`. These are the golden tasks: 10–20 `luma` fast tasks, the `smart` weekly set, and `deep-think`.
 
-- [ ] **Step 1 (P4): Copy at the tag.** For each file, run `git -C ~/Repos/luma show v0.1.0-rc.1:agents/luma/AGENT.md > cluster/luma/agents/luma/AGENT.md`, and likewise for `deep-think`, every eval and `models.yaml`. **No TTL edit here:** an L1 FAIL branch is already in the luma repo at the tag (product Task 26b Step 0; D8). List every site edit in `docs/luma.md` "Site branches" (Task 11).
-- [ ] **Step 2: Add the generators** to `kustomization.yaml`, with `namespace: luma-system` and `options: {disableNameSuffixHash: true}`.
+- [x] **Step 1 (P4): Copy at the tag.** For each file, run `git -C ~/Repos/luma show v0.1.0-rc.1:agents/luma/AGENT.md > cluster/luma/agents/luma/AGENT.md`, and likewise for `deep-think`, every eval and `models.yaml`. **No TTL edit here:** an L1 FAIL branch is already in the luma repo at the tag (product Task 26b Step 0; D8). List every site edit in `docs/luma.md` "Site branches" (Task 11).
+- [x] **Step 2: Add the generators** to `kustomization.yaml`, with `namespace: luma-system` and `options: {disableNameSuffixHash: true}`.
   - `luma-config`: `files: [luma.agent.md=agents/luma/AGENT.md, deep-think.agent.md=agents/deep-think/AGENT.md, models.yaml]`.
   - `luma-evals`: one `<agent>-<name>.yaml=agents/<agent>/evals/<name>.yaml` entry per file.
 
   A stable name lets the kubelet update the mount, so Core's watcher reloads and new sessions pick up the new version (§11).
-- [ ] **Step 3: Commit.** Run pre-commit, `git add` the explicit paths, then `git commit -m "luma: agents, models.yaml and evals ConfigMaps"` and push. Verify with `kubectl -n luma-system get cm luma-config luma-evals`. Expected: both exist.
+- [x] **Step 3: Commit.** Run pre-commit, `git add` the explicit paths, then `git commit -m "luma: agents, models.yaml and evals ConfigMaps"` and push. Verify with `kubectl -n luma-system get cm luma-config luma-evals`. Expected: both exist.
+
+**Done 2026-12-23** (`f5aee9b0`):
+- **The copies:** 21 files from luma `v0.1.0-rc.1`, each byte-identical to the tag (checked with `cmp`). There are no site edits, so "Site branches" (Task 11) starts empty.
+- **The eval keys are the file names.** At the tag, each file is already named `<agent>-<name>.yaml` (`luma-arithmetic.yaml`), so its key is its file name. That matches the chart's own `luma-evals`. The key sets of both ConfigMaps were diffed against the chart's `files/` at the tag.
+- **The generators carry `namespace: luma-system` each.** The kustomization has no `namespace:` transformer, because its PrometheusRule lands in `prometheus`.
+- **yamlfmt skips the copies.** Its first run rewrote all 19 YAML copies (it added `---` and collapsed `models.yaml`'s aligned columns). `.pre-commit-config.yaml` now excludes `cluster/luma/(models\.yaml|agents/.*\.yaml)`, like the other vendored files, so each upgrade's re-copy diffs cleanly against its tag.
+- **Verified:** `kubectl -n luma-system get cm luma-config luma-evals` shows 3 and 18 keys. Argo app `luma` (namespace `argo-cd`) is Synced and Healthy at `f5aee9b0`.
 
 ### Task 7: Argo app `luma-release` and the WAN-IP check
 
