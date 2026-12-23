@@ -259,6 +259,10 @@ repos:
             |cluster/kube-network-policies/upstream-install\.yaml
             # Helm templates are not YAML until rendered.
             |cluster/[^/]+/templates/.*\.yaml
+            # Luma's site config, copied byte-identical from the luma repo at
+            # the chart's tag (deploy plan Task 6); each upgrade re-copies it
+            # and diffs it against the tag.
+            |cluster/luma/(models\.yaml|agents/.*\.yaml)
           )$
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.0.1

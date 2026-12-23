@@ -7,3 +7,40 @@ resources:
   - namespace.yaml
   - anthropic.yaml
   - internal.yaml
+
+# Site config (Task 6), copied byte for byte from the luma repo at the
+# chart's tag (v0.1.0-rc.1); site edits are listed in docs/luma.md "Site
+# branches". Stable names (no hash suffix), so the kubelet updates the mounts
+# in place and Core's watcher reloads the agents for new sessions. The keys
+# match the chart's own ConfigMaps: `<agent>.agent.md`, `models.yaml`, and
+# each eval file's name (already `<agent>-<name>.yaml`).
+generatorOptions:
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: luma-config
+    namespace: luma-system
+    files:
+      - luma.agent.md=agents/luma/AGENT.md
+      - deep-think.agent.md=agents/deep-think/AGENT.md
+      - models.yaml
+  - name: luma-evals
+    namespace: luma-system
+    files:
+      - deep-think-catch-up.yaml=agents/deep-think/evals/deep-think-catch-up.yaml
+      - deep-think-split-bill.yaml=agents/deep-think/evals/deep-think-split-bill.yaml
+      - luma-arithmetic.yaml=agents/luma/evals/luma-arithmetic.yaml
+      - luma-capital.yaml=agents/luma/evals/luma-capital.yaml
+      - luma-deep-think-call.yaml=agents/luma/evals/luma-deep-think-call.yaml
+      - luma-forget-fact.yaml=agents/luma/evals/luma-forget-fact.yaml
+      - luma-greeting.yaml=agents/luma/evals/luma-greeting.yaml
+      - luma-is-ai.yaml=agents/luma/evals/luma-is-ai.yaml
+      - luma-no-search-stable-fact.yaml=agents/luma/evals/luma-no-search-stable-fact.yaml
+      - luma-refuse-secret.yaml=agents/luma/evals/luma-refuse-secret.yaml
+      - luma-remember-fact.yaml=agents/luma/evals/luma-remember-fact.yaml
+      - luma-remember-preference.yaml=agents/luma/evals/luma-remember-preference.yaml
+      - luma-search-cites.yaml=agents/luma/evals/luma-search-cites.yaml
+      - luma-search-weather.yaml=agents/luma/evals/luma-search-weather.yaml
+      - luma-short-reply.yaml=agents/luma/evals/luma-short-reply.yaml
+      - luma-smart-capital.yaml=agents/luma/evals/luma-smart-capital.yaml
+      - luma-smart-remember.yaml=agents/luma/evals/luma-smart-remember.yaml
+      - luma-smart-search.yaml=agents/luma/evals/luma-smart-search.yaml
