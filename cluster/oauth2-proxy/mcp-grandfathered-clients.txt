@@ -1,0 +1,9 @@
+# Grandfathered MCP clients: Dex clients registered before the registration
+# facade, so their ids lack its `mcp-` prefix (0a Task 0, finding 8). The MCP
+# edge (mcp-jwt-auth) admits exactly these besides facade clients.
+#
+# SOURCE OF RECORD. scripts/mirror-mcp-grandfathered.sh copies it to
+# cluster/gramps/ for gramps-mcp; pre-commit regenerates that copy.
+# One id per line; `#` starts a comment. Ids are case-sensitive.
+7QITXD4SBM2ZFXDP5TLPRJGZZ3  # ChatGPT: kept
+M4HNWEXI6EFRW7EXBJFYENJVL2  # Claude Code (gramps): retired in 0a Task 12

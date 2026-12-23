@@ -8,7 +8,10 @@ WORKDIR /src
 # Dependencies first, so edits to main.go do not refetch them.
 COPY go.mod go.sum ./
 RUN go mod download
-COPY main.go ./
+COPY *.go ./
+COPY testdata ./testdata
+# The tests gate the image: a failing audience or allowlist rule never ships.
+RUN CGO_ENABLED=0 go test ./...
 # CGO off => a genuinely static binary, which is what distroless/static expects.
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /mcp-jwt-auth .
 

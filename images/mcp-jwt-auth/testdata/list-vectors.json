@@ -1,0 +1,17 @@
+{
+  "_comment": "Shared by mcp-jwt-auth (Go, lists_test.go) and gramps-mcp (Python, test_inbound_auth.py): both must parse lists identically. Cut each line at the first '#', trim, drop empty entries; lowercase only when fold (emails), never client ids.",
+  "cases": [
+    {"name": "lowercase-trim", "fold": true, "text": "  Chris@Example.COM \n", "want": ["chris@example.com"]},
+    {"name": "inline-comment", "fold": true, "text": "a@x.test # Erin\n", "want": ["a@x.test"]},
+    {"name": "comments-blank", "fold": true, "text": "# family\n\n  \n", "want": []},
+    {"name": "crlf", "fold": true, "text": "a@x.test\r\nb@x.test\r\n", "want": ["a@x.test", "b@x.test"]},
+    {"name": "empty", "fold": true, "text": "", "want": []},
+    {"name": "ids-keep-case", "fold": false, "text": "M4HNWEXI6EFRW7EXBJFYENJVL2  # Claude Code\n", "want": ["M4HNWEXI6EFRW7EXBJFYENJVL2"]}
+  ],
+  "permits": [
+    {"list": "a@x.test\n", "email": " A@X.test ", "want": true},
+    {"list": "a@x.test\n", "email": "a@x.test.evil", "want": false},
+    {"list": "", "email": "a@x.test", "want": false},
+    {"list": "", "email": "", "want": false}
+  ]
+}

@@ -1,10 +1,10 @@
 module github.com/ChristopherJMiller/luma-homeops/images/mcp-jwt-auth
 
-go 1.25
-
-require github.com/coreos/go-oidc/v3 v3.16.0
+go 1.26
 
 require (
-	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
-	golang.org/x/oauth2 v0.34.0 // indirect
+	github.com/coreos/go-oidc/v3 v3.22.0
+	github.com/go-jose/go-jose/v4 v4.1.9
 )
+
+require golang.org/x/oauth2 v0.36.0 // indirect
