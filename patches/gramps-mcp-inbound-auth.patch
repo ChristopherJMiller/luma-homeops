@@ -1,0 +1,682 @@
+diff -ruN a/src/gramps_mcp/inbound_auth.py b/src/gramps_mcp/inbound_auth.py
+--- a/src/gramps_mcp/inbound_auth.py	1970-01-01 00:00:00.000000000 +0000
++++ b/src/gramps_mcp/inbound_auth.py	2026-12-23 03:40:34.388094289 +0000
+@@ -0,0 +1,293 @@
++"""Inbound bearer auth for gramps-mcp's streamable-HTTP server.
++
++Deployment patch (luma-homeops 0a Task 3). Upstream gramps-mcp trusts whoever
++reaches it. Here it sits behind the MCP gateway and the edge's forward-auth
++(mcp-jwt-auth), and this module is the second, in-cluster line: the server
++itself checks every HTTP request's bearer token, with the edge's rule:
++
++  1. a Dex ID token, RS256, signed by a key from Dex's JWKS, from our issuer,
++     unexpired (with leeway);
++  2. made for a facade client: its client (`aud`, or `azp` when there are
++     several audiences) carries the facade's `mcp-` prefix, or is one of the
++     grandfathered ids registered before the facade;
++  3. for a verified email on the family allowlist.
++
++A missing or bad token, or any failure while checking it, is a 401 naming the
++protected resource metadata; a family member's token for a stranger is a 403.
++Only the exception class is logged, never the token or the email.
++
++No package-relative imports, so the tests can import it from src/gramps_mcp.
++"""
++
++from __future__ import annotations
++
++import logging
++import threading
++import time
++from dataclasses import dataclass
++from typing import Any, Callable, Mapping
++
++import anyio.to_thread
++import jwt
++
++if not jwt.algorithms.has_crypto:
++    # Without cryptography PyJWT cannot verify RS256: refuse to start rather
++    # than serve with a check that can never pass or, worse, is skipped.
++    raise RuntimeError("PyJWT has no cryptography backend; RS256 cannot be verified")
++
++log = logging.getLogger("gramps_mcp.inbound_auth")
++
++
++def parse_list(text: str, fold: bool) -> frozenset[str]:
++    """One entry per line: cut at the first '#', trim, drop empties; lowercase
++    only when fold (emails, never client ids). Same rule as mcp-jwt-auth's
++    parseList; testdata/list-vectors.json pins both."""
++    out = set()
++    for line in text.split("\n"):
++        line = line.split("#", 1)[0].strip()
++        if not line:
++            continue
++        out.add(line.lower() if fold else line)
++    return frozenset(out)
++
++
++def _read_list(path: str, fold: bool) -> frozenset[str]:
++    with open(path, encoding="utf-8") as f:
++        return parse_list(f.read(), fold)
++
++
++@dataclass(frozen=True)
++class InboundAuthConfig:
++    issuer: str
++    jwks_url: str
++    emails_file: str
++    client_prefix: str
++    grandfathered: frozenset[str]
++    resource_metadata_url: str | None
++    leeway_s: int
++
++    @classmethod
++    def from_env(cls, env: Mapping[str, str]) -> "InboundAuthConfig":
++        def get(key: str, default: str = "") -> str:
++            return (env.get(key) or "").strip() or default
++
++        issuer = get("MCP_OIDC_ISSUER")
++        if not issuer:
++            raise SystemExit("MCP_OIDC_ISSUER is required")
++        prefix = env.get("MCP_CLIENT_ID_PREFIX", "mcp-")
++        if not prefix.strip():
++            # Empty would make every client a facade client.
++            raise SystemExit("MCP_CLIENT_ID_PREFIX is set but empty")
++        gf_path = get("MCP_GRANDFATHERED_CLIENTS_FILE", "/etc/gramps-mcp-clients/grandfathered")
++        try:
++            grandfathered = _read_list(gf_path, fold=False)
++        except OSError as e:
++            # Fails closed: those clients get a 401 and re-register.
++            log.error("grandfathered clients unreadable (%s); grandfathering none", type(e).__name__)
++            grandfathered = frozenset()
++        try:
++            leeway = int(get("MCP_TOKEN_LEEWAY_SECONDS", "60"))
++        except ValueError:
++            raise SystemExit("MCP_TOKEN_LEEWAY_SECONDS must be an integer") from None
++        if not 0 <= leeway <= 300:
++            raise SystemExit("MCP_TOKEN_LEEWAY_SECONDS must be between 0 and 300")
++        return cls(
++            issuer=issuer,
++            jwks_url=get("MCP_OIDC_JWKS_URL", issuer.rstrip("/") + "/keys"),
++            emails_file=get("MCP_EMAILS_FILE", "/etc/gramps-mcp/emails"),
++            client_prefix=prefix.strip(),
++            grandfathered=grandfathered,
++            resource_metadata_url=get("MCP_RESOURCE_METADATA_URL") or None,
++            leeway_s=leeway,
++        )
++
++
++def client_id_of(claims: Mapping) -> str | None:
++    """Dex's GetClientID: one audience is the client; with several, azp names
++    the one that asked and must be present."""
++    aud = claims.get("aud")
++    if isinstance(aud, str):
++        aud = [aud]
++    if not isinstance(aud, list) or not all(isinstance(a, str) for a in aud) or not aud:
++        return None
++    if len(aud) == 1:
++        return aud[0]
++    azp = claims.get("azp")
++    return azp if isinstance(azp, str) and azp else None
++
++
++class Allowlist:
++    """The family allowlist, re-read when older than ttl_s, so adding somebody
++    needs no restart. An unreadable or empty file denies everyone."""
++
++    def __init__(self, path: str, ttl_s: float = 30):
++        self._path = path
++        self._ttl = ttl_s
++        self._lock = threading.Lock()
++        self._entries: frozenset[str] = frozenset()
++        self._loaded_at: float | None = None
++
++    def _current(self) -> frozenset[str]:
++        with self._lock:
++            now = time.monotonic()
++            if self._loaded_at is None or now - self._loaded_at >= self._ttl:
++                try:
++                    self._entries = _read_list(self._path, fold=True)
++                except OSError as e:
++                    log.error("allowlist unreadable (%s); denying everyone", type(e).__name__)
++                    self._entries = frozenset()
++                self._loaded_at = now
++            return self._entries
++
++    def permits(self, email: str) -> bool:
++        return isinstance(email, str) and email.strip().lower() in self._current()
++
++
++class _NotPermitted(Exception):
++    """A valid token for a facade client whose email is not on the list: 403."""
++
++
++class _NotFacadeClient(Exception):
++    """A valid Dex token made for some other client: 401."""
++
++
++class InboundAuth:
++    """ASGI middleware: authenticates every HTTP request before the MCP app.
++
++    Lifespan events pass straight through, so the app's session manager starts.
++    WebSocket connections are refused: the streamable-HTTP transport has none,
++    and passing them through would skip the check.
++    """
++
++    def __init__(
++        self,
++        app: Any,
++        config: InboundAuthConfig,
++        key_resolver: Callable[[str], Any] | None = None,
++        clock: Callable[[], float] = time.time,
++    ):
++        self.app = app
++        self.config = config
++        self.clock = clock
++        self.allowlist = Allowlist(config.emails_file)
++        if key_resolver is None:
++            jwks = jwt.PyJWKClient(config.jwks_url, lifespan=3600, timeout=5)
++
++            def key_resolver(t: str) -> Any:
++                return jwks.get_signing_key_from_jwt(t).key
++
++        self.key_resolver = key_resolver
++        challenge = 'Bearer error="invalid_token"'
++        if config.resource_metadata_url:
++            challenge += f', resource_metadata="{config.resource_metadata_url}"'
++        self._challenge = challenge.encode()
++
++    async def __call__(self, scope, receive, send):
++        kind = scope.get("type")
++        if kind == "lifespan":
++            await self.app(scope, receive, send)
++            return
++        if kind != "http":
++            log.info("denied: %s connection", kind)
++            if kind == "websocket":
++                await receive()  # websocket.connect; closing before accept rejects it
++                await send({"type": "websocket.close", "code": 1008})
++            return
++
++        token = _bearer(scope.get("headers") or [])
++        if token is None:
++            log.info("denied: no bearer token")
++            await self._respond(send, 401, b'{"error":"invalid_token"}')
++            return
++        try:
++            client_id = await anyio.to_thread.run_sync(self._verify, token)
++        except _NotPermitted:
++            log.info("denied: not on the allowlist")
++            await self._respond(send, 403, b'{"error":"forbidden"}')
++            return
++        except Exception as e:  # any failure while checking is a 401
++            log.info("denied: %s", type(e).__name__)
++            await self._respond(send, 401, b'{"error":"invalid_token"}')
++            return
++        log.debug("allowed client_id=%s", client_id)
++        await self.app(scope, receive, send)
++
++    def _verify(self, token: str) -> str:
++        cfg = self.config
++        key = self.key_resolver(token)
++        # PyJWT checks the signature, the algorithm (RS256 only: no none, no
++        # HS256 with the public key, no ES256), the issuer and that the time
++        # claims exist. The times are checked below against self.clock, so
++        # leeway and tests share one clock.
++        claims = jwt.decode(
++            token,
++            key,
++            algorithms=["RS256"],
++            issuer=cfg.issuer,
++            leeway=cfg.leeway_s,
++            options={
++                "require": ["exp", "iat", "iss", "aud"],
++                "verify_aud": False,
++                "verify_exp": False,
++                "verify_iat": False,
++                "verify_nbf": False,
++            },
++        )
++        self._check_times(claims)
++
++        cid = client_id_of(claims)
++        prefixed = cid is not None and cid.startswith(cfg.client_prefix) and len(cid) > len(cfg.client_prefix)
++        if cid is None or not (cid in cfg.grandfathered or prefixed):
++            raise _NotFacadeClient()
++
++        email = claims.get("email")
++        verified = claims.get("email_verified")
++        if email is not None and not isinstance(email, str):
++            raise jwt.InvalidTokenError("email is not a string")
++        if verified is not None and not isinstance(verified, bool):
++            raise jwt.InvalidTokenError("email_verified is not a boolean")
++        # An explicit false disqualifies; absent means the connector did not say.
++        if not email or verified is False or not self.allowlist.permits(email):
++            raise _NotPermitted()
++        return cid
++
++    def _check_times(self, claims: Mapping) -> None:
++        now = self.clock()
++        leeway = self.config.leeway_s
++
++        def number(name: str) -> float | None:
++            v = claims.get(name)
++            if v is None:
++                return None
++            if isinstance(v, bool) or not isinstance(v, (int, float)):
++                raise jwt.InvalidTokenError(f"{name} is not a number")
++            return float(v)
++
++        exp, iat, nbf = number("exp"), number("iat"), number("nbf")
++        if exp is None or exp <= now - leeway:
++            raise jwt.ExpiredSignatureError("token has expired")
++        if iat is None or iat > now + leeway:
++            raise jwt.ImmatureSignatureError("token issued in the future")
++        if nbf is not None and nbf > now + leeway:
++            raise jwt.ImmatureSignatureError("token not yet valid")
++
++    async def _respond(self, send, status: int, body: bytes) -> None:
++        headers = [
++            (b"content-type", b"application/json"),
++            (b"content-length", str(len(body)).encode()),
++        ]
++        if status == 401:
++            headers.append((b"www-authenticate", self._challenge))
++        await send({"type": "http.response.start", "status": status, "headers": headers})
++        await send({"type": "http.response.body", "body": body})
++
++
++def _bearer(headers) -> str | None:
++    values = [v for k, v in headers if k.lower() == b"authorization"]
++    if len(values) != 1:
++        return None
++    scheme, _, tok = values[0].decode("latin-1").strip().partition(" ")
++    tok = tok.strip()
++    if scheme.lower() != "bearer" or not tok:
++        return None
++    return tok
+diff -ruN a/src/gramps_mcp/server.py b/src/gramps_mcp/server.py
+--- a/src/gramps_mcp/server.py	2026-12-23 03:37:06.736360960 +0000
++++ b/src/gramps_mcp/server.py	2026-12-23 03:40:34.442137642 +0000
+@@ -396,5 +396,18 @@
+             enable_dns_rebinding_protection=False
+         )
+ 
+-        # Run with streamable-http transport for production use
+-        app.run(transport="streamable-http")
++        # Deployment patch (luma-homeops 0a Task 3): serve the streamable-HTTP
++        # app behind InboundAuth, so the server checks every caller's bearer
++        # itself (Dex RS256, facade client, family allowlist) instead of
++        # trusting whatever reaches it. A missing MCP_OIDC_ISSUER stops start-up.
++        import uvicorn
++
++        from .inbound_auth import InboundAuth, InboundAuthConfig
++
++        auth_config = InboundAuthConfig.from_env(os.environ)
++        uvicorn.run(
++            InboundAuth(app.streamable_http_app(), auth_config),
++            host="0.0.0.0",
++            port=8000,
++            log_level=app.settings.log_level.lower(),
++        )
+diff -ruN a/tests/test_inbound_auth.py b/tests/test_inbound_auth.py
+--- a/tests/test_inbound_auth.py	1970-01-01 00:00:00.000000000 +0000
++++ b/tests/test_inbound_auth.py	2026-12-23 03:41:19.527163651 +0000
+@@ -0,0 +1,357 @@
++"""Tests for inbound_auth (luma-homeops 0a Task 3).
++
++The rule is mcp-jwt-auth's (images/mcp-jwt-auth/verify.go), restated in
++Python: a Dex RS256 ID token, issued for a facade client (the `mcp-` prefix)
++or a grandfathered one, whose verified email is on the family allowlist.
++List parsing shares its vectors with the Go side through $MCP_LIST_VECTORS.
++"""
++
++import base64
++import json
++import os
++import sys
++
++import jwt
++import pytest
++from cryptography.hazmat.primitives import serialization
++from cryptography.hazmat.primitives.asymmetric import ec, rsa
++from starlette.testclient import TestClient
++
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src", "gramps_mcp"))
++
++from inbound_auth import (  # noqa: E402
++    Allowlist,
++    InboundAuth,
++    InboundAuthConfig,
++    client_id_of,
++    parse_list,
++)
++
++ISSUER = "https://dex.chrismiller.xyz"
++NOW = 1_800_000_000
++RM = "https://mcp.chrismiller.xyz/.well-known/oauth-protected-resource/gramps/mcp"
++GRANDFATHERED = frozenset({"7QITXD4SBM2ZFXDP5TLPRJGZZ3", "M4HNWEXI6EFRW7EXBJFYENJVL2"})
++
++KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
++OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
++PUBLIC_PEM = KEY.public_key().public_bytes(
++    serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
++)
++
++
++def claims(**over):
++    c = {
++        "iss": ISSUER,
++        "sub": "CgJzMRIGZ29vZ2xl",
++        "aud": "mcp-a",
++        "exp": NOW + 3600,
++        "iat": NOW - 10,
++        "email": "a@x.test",
++        "email_verified": True,
++    }
++    for k, v in over.items():
++        if v is None:
++            c.pop(k, None)
++        else:
++            c[k] = v
++    return c
++
++
++def token(key=KEY, **over):
++    return jwt.encode(claims(**over), key, algorithm="RS256", headers={"kid": "k1"})
++
++
++def unsigned_token(**over):
++    def b64(d):
++        return base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()
++
++    return b64({"alg": "none", "typ": "JWT"}) + "." + b64(claims(**over)) + "."
++
++
++def hs256_token(secret, **over):
++    # PyJWT refuses a PEM as an HMAC secret, so sign by hand: the attack is a
++    # token whose HMAC key is the server's public key.
++    import hashlib
++    import hmac
++
++    def b64(b):
++        return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
++
++    head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
++    body = b64(json.dumps(claims(**over)).encode())
++    sig = hmac.new(secret, f"{head}.{body}".encode(), hashlib.sha256).digest()
++    return f"{head}.{body}.{b64(sig)}"
++
++
++EC_KEY = ec.generate_private_key(ec.SECP256R1())
++
++
++def es256_token(**over):
++    return jwt.encode(claims(**over), EC_KEY, algorithm="ES256")
++
++
++def raises(exc):
++    def resolver(_token):
++        raise exc("boom")
++
++    return resolver
++
++
++STARTED = []
++
++
++async def inner(scope, receive, send):
++    if scope["type"] == "lifespan":
++        while True:
++            message = await receive()
++            if message["type"] == "lifespan.startup":
++                STARTED.append(True)
++                await send({"type": "lifespan.startup.complete"})
++            elif message["type"] == "lifespan.shutdown":
++                await send({"type": "lifespan.shutdown.complete"})
++                return
++    await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
++    await send({"type": "http.response.body", "body": b"ok"})
++
++
++def config(tmp_path, allowlist="a@x.test\n", prefix="mcp-", rm=RM):
++    emails = tmp_path / "emails"
++    emails.write_text(allowlist)
++    return InboundAuthConfig(
++        issuer=ISSUER,
++        jwks_url=ISSUER + "/keys",
++        emails_file=str(emails),
++        client_prefix=prefix,
++        grandfathered=GRANDFATHERED,
++        resource_metadata_url=rm,
++        leeway_s=60,
++    )
++
++
++@pytest.fixture
++def make_client(tmp_path):
++    def make(resolver=None, **cfg):
++        resolver = resolver or (lambda _t: KEY.public_key())
++        return TestClient(InboundAuth(inner, config(tmp_path, **cfg), key_resolver=resolver, clock=lambda: NOW))
++
++    return make
++
++
++def bearer(t=None):
++    return {"Authorization": "Bearer " + (t or token())}
++
++
++@pytest.fixture
++def call(make_client):
++    def do(allowlist="a@x.test\n", **over):
++        return make_client(allowlist=allowlist).post("/mcp", headers=bearer(token(**over)), json={})
++
++    return do
++
++
++@pytest.fixture
++def raw_call(make_client):
++    def do(t):
++        return make_client().post("/mcp", headers=bearer(t), json={})
++
++    return do
++
++
++def test_missing_bearer_is_401_with_resource_metadata(make_client):
++    r = make_client().post("/mcp", json={})
++    assert r.status_code == 401
++    assert r.json() == {"error": "invalid_token"}
++    assert r.headers["www-authenticate"] == f'Bearer error="invalid_token", resource_metadata="{RM}"'
++    assert r.headers["www-authenticate"].endswith(f'resource_metadata="{RM}"')
++
++
++def test_no_resource_metadata_when_unconfigured(make_client):
++    r = make_client(rm=None).post("/mcp", json={})
++    assert r.status_code == 401
++    assert r.headers["www-authenticate"] == 'Bearer error="invalid_token"'
++
++
++def test_list_vectors():
++    path = os.environ.get("MCP_LIST_VECTORS")
++    if not path:
++        pytest.fail("MCP_LIST_VECTORS is unset: the shared Go/Python list vectors were not run")
++    with open(path) as f:
++        vectors = json.load(f)
++    assert vectors["cases"] and vectors["permits"]
++    for c in vectors["cases"]:
++        assert parse_list(c["text"], c["fold"]) == frozenset(c["want"]), c["name"]
++
++
++def test_permits_vectors(tmp_path):
++    path = os.environ.get("MCP_LIST_VECTORS")
++    if not path:
++        pytest.fail("MCP_LIST_VECTORS is unset")
++    with open(path) as f:
++        vectors = json.load(f)
++    for i, p in enumerate(vectors["permits"]):
++        f = tmp_path / f"list{i}"
++        f.write_text(p["list"])
++        assert Allowlist(str(f)).permits(p["email"]) is p["want"], p
++
++
++def test_client_id_of():
++    assert client_id_of({"aud": "mcp-a"}) == "mcp-a"
++    assert client_id_of({"aud": ["mcp-a"]}) == "mcp-a"
++    assert client_id_of({"aud": ["immich", "mcp-x"], "azp": "immich"}) == "immich"
++    assert client_id_of({"aud": ["a", "b"]}) is None
++    assert client_id_of({"aud": []}) is None
++    assert client_id_of({}) is None
++
++
++def test_facade_client_passes(call):
++    assert call(aud="mcp-a").status_code == 200
++
++
++def test_grandfathered_client_passes(call):
++    assert call(aud="M4HNWEXI6EFRW7EXBJFYENJVL2").status_code == 200
++
++
++def test_grandfathered_is_case_sensitive(call):
++    assert call(aud="m4hnwexi6efrw7exbjfyenjvl2").status_code == 401
++
++
++def test_bare_prefix_is_401(call):
++    assert call(aud="mcp-").status_code == 401
++
++
++def test_other_client_is_401(call):
++    assert call(aud="immich").status_code == 401
++
++
++def test_multi_aud_hiding_facade_client_is_401(call):
++    assert call(aud=["immich", "mcp-x"], azp="immich").status_code == 401
++
++
++def test_multi_aud_with_facade_azp_passes(call):
++    assert call(aud=["immich", "mcp-x"], azp="mcp-x").status_code == 200
++
++
++def test_wrong_issuer_is_401(call):
++    assert call(iss="https://evil.example").status_code == 401
++
++
++def test_wrong_key_is_401(raw_call):
++    assert raw_call(token(key=OTHER_KEY)).status_code == 401
++
++
++def test_expired_within_leeway_passes(call):
++    assert call(exp=NOW - 30).status_code == 200
++
++
++def test_expired_beyond_leeway_is_401(call):
++    assert call(exp=NOW - 61).status_code == 401
++
++
++def test_issued_in_the_future_is_401(call):
++    assert call(iat=NOW + 120).status_code == 401
++
++
++def test_missing_exp_is_401(call):
++    assert call(exp=None).status_code == 401
++
++
++def test_alg_none_is_401(raw_call):
++    assert raw_call(unsigned_token(aud="mcp-a")).status_code == 401
++
++
++def test_hs256_key_confusion_is_401(raw_call):
++    assert raw_call(hs256_token(secret=PUBLIC_PEM, aud="mcp-a")).status_code == 401
++
++
++def test_es256_is_401(make_client):
++    # The resolver hands back the token's own EC key, as a JWKS holding an EC
++    # key would: only the RS256-only algorithm list stands in the way.
++    c = make_client(resolver=lambda _t: EC_KEY.public_key())
++    assert c.post("/mcp", headers=bearer(es256_token(aud="mcp-a"))).status_code == 401
++
++
++def test_unknown_kid_is_401(make_client):
++    assert make_client(resolver=raises(jwt.PyJWKClientError)).post("/mcp", headers=bearer()).status_code == 401
++
++
++def test_jwks_unreachable_is_401(make_client):
++    r = make_client(resolver=raises(jwt.PyJWKClientConnectionError)).post("/mcp", headers=bearer())
++    assert r.status_code == 401
++
++
++def test_resolver_crash_is_401(make_client):
++    assert make_client(resolver=raises(RuntimeError)).post("/mcp", headers=bearer()).status_code == 401
++
++
++def test_not_allowlisted_is_403(call):
++    r = call(email="stranger@example.com")
++    assert r.status_code == 403
++    assert r.json() == {"error": "forbidden"}
++    assert "www-authenticate" not in r.headers
++
++
++def test_email_unverified_is_403(call):
++    assert call(email_verified=False).status_code == 403
++
++
++def test_no_email_is_403(call):
++    assert call(email=None).status_code == 403
++
++
++def test_empty_allowlist_denies(call):
++    assert call(allowlist="").status_code == 403
++
++
++def test_lifespan_passes_through(make_client):
++    STARTED.clear()
++    with make_client() as c:
++        assert STARTED == [True]
++        assert c.post("/mcp", headers=bearer()).status_code == 200
++
++
++def test_websocket_is_refused(make_client):
++    from starlette.websockets import WebSocketDisconnect
++
++    with pytest.raises(WebSocketDisconnect):
++        with make_client().websocket_connect("/mcp", headers=bearer()):
++            pass
++
++
++def test_logs_carry_no_token_or_email(make_client, caplog):
++    t = token(email="stranger@example.com")
++    with caplog.at_level("DEBUG", logger="gramps_mcp.inbound_auth"):
++        make_client().post("/mcp", headers=bearer(t))
++        make_client(resolver=raises(RuntimeError)).post("/mcp", headers=bearer(t))
++    assert caplog.records, "denials were not logged"
++    for rec in caplog.records:
++        text = rec.getMessage()
++        assert t not in text and "stranger@example.com" not in text
++
++
++def test_from_env_requires_issuer():
++    with pytest.raises(SystemExit, match="MCP_OIDC_ISSUER is required"):
++        InboundAuthConfig.from_env({})
++
++
++def test_empty_prefix_refused():
++    with pytest.raises(SystemExit):
++        InboundAuthConfig.from_env({"MCP_OIDC_ISSUER": "x", "MCP_CLIENT_ID_PREFIX": ""})
++
++
++def test_from_env_defaults(tmp_path):
++    gf = tmp_path / "gf"
++    gf.write_text("M4HNWEXI6EFRW7EXBJFYENJVL2  # Claude Code\n")
++    c = InboundAuthConfig.from_env({"MCP_OIDC_ISSUER": ISSUER, "MCP_GRANDFATHERED_CLIENTS_FILE": str(gf)})
++    assert c.jwks_url == ISSUER + "/keys"
++    assert c.emails_file == "/etc/gramps-mcp/emails"
++    assert c.client_prefix == "mcp-"
++    assert c.grandfathered == frozenset({"M4HNWEXI6EFRW7EXBJFYENJVL2"})
++    assert c.resource_metadata_url is None
++    assert c.leeway_s == 60
++
++
++def test_unreadable_grandfathered_file_is_empty(tmp_path):
++    c = InboundAuthConfig.from_env(
++        {"MCP_OIDC_ISSUER": ISSUER, "MCP_GRANDFATHERED_CLIENTS_FILE": str(tmp_path / "absent")}
++    )
++    assert c.grandfathered == frozenset()

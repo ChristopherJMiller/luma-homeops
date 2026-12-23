@@ -46,8 +46,25 @@
             (old: {
               patches = (old.patches or [ ]) ++ [
                 ./patches/gramps-mcp-transport-security.patch
+                # The server checks its own callers' bearer tokens (0a Task 3):
+                # the same facade-audience and allowlist rule as mcp-jwt-auth.
+                ./patches/gramps-mcp-inbound-auth.patch
               ];
+              # PyJWT needs cryptography for RS256, and the derivation's Python
+              # env lacks it; inbound_auth refuses to start without it.
+              postInstall = (old.postInstall or "") + ''
+                wrapProgram "$out/bin/gramps-mcp" --prefix PYTHONPATH : ${pkgs.python3Packages.makePythonPath [ pkgs.python3Packages.cryptography ]}
+              '';
             });
+
+        # gramps-mcp's source with every patch above applied: the tree the
+        # inbound-auth check (checks.gramps-mcp-inbound-auth) tests, and the
+        # base new patches are generated against.
+        gramps-mcp-src = pkgs.applyPatches {
+          name = "gramps-mcp-src";
+          src = gramps-mcp.src;
+          patches = gramps-mcp.patches;
+        };
 
         # Container image straight from that derivation — no second Dockerfile,
         # no copied patches. streamLayeredImage writes the tar to stdout instead
@@ -115,6 +132,25 @@
           };
         };
       });
+      # gramps-mcp's inbound-auth tests, run against the patched source with
+      # the list vectors mcp-jwt-auth's Go tests use, so the two rules cannot
+      # drift. CI builds this before the image.
+      checks = forAllSystems (pkgs: {
+        gramps-mcp-inbound-auth = pkgs.runCommand "gramps-mcp-inbound-auth"
+          {
+            nativeBuildInputs = [
+              (pkgs.python3.withPackages (ps: [ ps.pytest ps.pyjwt ps.cryptography ps.starlette ps.httpx ps.anyio ]))
+            ];
+            MCP_LIST_VECTORS = ./images/mcp-jwt-auth/testdata/list-vectors.json;
+          } ''
+          cp -r ${self.packages.${pkgs.stdenv.hostPlatform.system}.gramps-mcp-src}/. src
+          chmod -R u+w src
+          cd src
+          PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p no:cacheprovider tests/test_inbound_auth.py
+          touch $out
+        '';
+      });
+
       devShells = forAllSystems (pkgs:
         let
           # tools/hactl (Home Assistant agent toolkit): websockets + pyyaml for

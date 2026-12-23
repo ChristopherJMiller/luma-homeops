@@ -11,6 +11,10 @@ name: gramps-mcp image
 # `nix flake update nixos-configs` is how a patch change gets picked up.
 #
 # Tags :sha-<short> (immutable, what the Deployment pins) and :latest.
+#
+# Our own patches (patches/) ride on top, and the inbound-auth one has a test
+# check, which runs before the image is built and shares its list vectors with
+# mcp-jwt-auth (images/mcp-jwt-auth/testdata/).
 
 on:
   push:
@@ -18,11 +22,15 @@ on:
     paths:
       - flake.nix
       - flake.lock
+      - patches/**
+      - images/mcp-jwt-auth/testdata/**
       - .github/workflows/gramps-mcp-image.yml
   pull_request:
     paths:
       - flake.nix
       - flake.lock
+      - patches/**
+      - images/mcp-jwt-auth/testdata/**
       - .github/workflows/gramps-mcp-image.yml
   workflow_dispatch:
 
@@ -50,6 +58,10 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@v20
 
+      # The bearer check's tests (0a Task 3): a failing auth rule never ships.
+      - name: Inbound-auth tests
+        run: nix build .#checks.x86_64-linux.gramps-mcp-inbound-auth -L
+
       - name: Build the image stream script
         run: nix build .#gramps-mcp-image --print-build-logs
 
@@ -58,24 +70,42 @@ jobs:
       - name: Load into the local daemon
         run: ./result | docker load
 
-      # Proves the entrypoint actually serves before anything is published: the
-      # server binds 8000 with no configuration and only fails per-request
-      # without GRAMPS_API_URL, so "it starts and answers" is a real signal.
-      - name: Verify it serves streamable HTTP on 8000
+      # Proves the entrypoint actually serves, and refuses a caller with no
+      # token, before anything is published. The server binds 8000 with only
+      # the issuer set and fails per-request without GRAMPS_API_URL, so "it
+      # starts and answers 401 with the resource metadata" is a real signal.
+      - name: Verify it serves streamable HTTP on 8000 and demands a bearer
         run: |
           set -eux
-          docker run -d --name probe -p 8000:8000 "${IMAGE}:latest"
-          ok=
-          for i in $(seq 1 30); do
-            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/mcp || true)"
+          rm="https://mcp.chrismiller.xyz/.well-known/oauth-protected-resource/gramps/mcp"
+          docker run -d --name probe -p 8000:8000 \
+            -e MCP_OIDC_ISSUER=https://dex.chrismiller.xyz \
+            -e MCP_EMAILS_FILE=/dev/null \
+            -e MCP_RESOURCE_METADATA_URL="$rm" \
+            "${IMAGE}:latest"
+          code=000
+          for _ in $(seq 1 30); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8000/mcp -d '{}' || true)"
             # Any HTTP status means it is serving; 000 means not listening yet.
-            if [ "$code" != "000" ]; then ok="$code"; break; fi
+            if [ "$code" != "000" ]; then break; fi
             sleep 1
           done
           docker logs probe
-          test -n "$ok"
+          test "$code" = 401
+          curl -s -D - -o /dev/null -X POST http://127.0.0.1:8000/mcp -d '{}' | tr -d '\r' \
+            | grep -i '^www-authenticate:' | grep -q "resource_metadata=\"$rm\"\$"
           docker logs probe 2>&1 | grep -qi "uvicorn running"
           docker rm -f probe
+
+      # Without an issuer there is nothing to check tokens against: it must
+      # refuse to start, not serve the tree unauthenticated.
+      - name: Verify it refuses to start without MCP_OIDC_ISSUER
+        run: |
+          set -ux
+          out="$(docker run --rm "${IMAGE}:latest" 2>&1)"; status=$?
+          echo "$out"
+          test "$status" -ne 0
+          echo "$out" | grep -q "MCP_OIDC_ISSUER is required"
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
