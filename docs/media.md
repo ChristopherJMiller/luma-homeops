@@ -349,7 +349,7 @@ and setting.
 - The Deployment pins the image as `tag@digest`. Re-pin it by hand.
 - spelunkr.tv is a small operation, so keep this to one replica (two
   tuners) and no load tests. A cold start fetches about 40 files a second
-  apart, so readiness takes about a minute, and the 64Mi `spelunkr-iptv-cache`
+  apart, so readiness takes about a minute, and the 128Mi `spelunkr-iptv-cache`
   PVC spares the next start that fetch. If it crash-loops, scale to 0 and
   investigate. Don't let it keep restarting.
 

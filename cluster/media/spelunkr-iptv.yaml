@@ -14,11 +14,13 @@ metadata:
 spec:
   # Lineup + versioned playlists, kept so a restart revalidates instead of
   # re-downloading ~40 files from spelunkr.
+  # 128Mi since 2026-12-24: ce21334 never deletes a manifest the lineup has
+  # dropped, and 64Mi filled with ~220 superseded ones (61 in use).
   accessModes: [ReadWriteOnce]
   storageClassName: rook-ceph-block
   resources:
     requests:
-      storage: 64Mi
+      storage: 128Mi
 ---
 apiVersion: apps/v1
 kind: Deployment
