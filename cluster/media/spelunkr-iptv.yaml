@@ -14,8 +14,8 @@ metadata:
 spec:
   # Lineup + versioned playlists, kept so a restart revalidates instead of
   # re-downloading ~40 files from spelunkr.
-  # 128Mi since 2026-12-24: ce21334 never deletes a manifest the lineup has
-  # dropped, and 64Mi filled with ~220 superseded ones (61 in use).
+  # 128Mi since 2026-12-24: ce21334 never deleted a manifest the lineup had
+  # dropped, and 64Mi filled with ~220 superseded ones (61 in use); a1eef20 prunes.
   accessModes: [ReadWriteOnce]
   storageClassName: rook-ceph-block
   resources:
@@ -45,8 +45,8 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: spelunkr-iptv
-          # Pinned to the ce21334 build (binary 0755 in the crane layer); bump tag and digest together.
-          image: git.realliance.net/chris/spelunkr-iptv:ce21334b4e4a@sha256:f5075bb2bb9ba21d82eeb19ad10b73164e4d7bf06b1f164c858bdf7fbd5ef7f5
+          # Pinned to the a1eef20 build (prunes manifests the lineup dropped); bump tag and digest together.
+          image: git.realliance.net/chris/spelunkr-iptv:a1eef209b65e@sha256:b40f2cf7fe1e4a41d9e48a178552a7c26946f58505629ea1d4e5726ce070f6e5
           imagePullPolicy: IfNotPresent
           ports:
             - {name: http, containerPort: 5004}
