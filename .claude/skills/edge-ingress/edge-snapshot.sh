@@ -7,18 +7,22 @@
 #        diff <(sed "s/ cert=.*//" before.txt) <(sed "s/ cert=.*//" after.txt)
 # Add new public hosts to the list below when you add them.
 set -u
-hosts="$(printf '%s\n' chrismiller.xyz www.chrismiller.xyz ci attic auth-admin auth-friends dex galaxy photos home lidarr plex prowlarr radarr sabnzbd share sonarr requests mediadav music dav.music lagrange dashboard rccl-tracker wordarena realliance.net www.realliance.net legacy.realliance.net git.realliance.net realliance.page www.realliance.page realliance.realliance.page family.werethemille.rs mcp kvm.mac.luma)"
+hosts="$(printf '%s\n' chrismiller.xyz www.chrismiller.xyz ci attic auth-admin auth-friends dex galaxy photos home lidarr plex prowlarr radarr sabnzbd share sonarr requests mediadav music dav.music lagrange dashboard rccl-tracker wordarena realliance.net www.realliance.net legacy.realliance.net git.realliance.net realliance.page www.realliance.page realliance.realliance.page family.werethemille.rs mcp kvm.mac.luma spelunkr-iptv)"
 for h in $hosts; do
   # Fully-qualified if it carries one of our zone suffixes; bare names are
   # assumed to be chrismiller.xyz, which is where most hosts live.
   case $h in *.net|*.xyz|*.rs|*.art|*.page) fq=$h;; *) fq=$h.chrismiller.xyz;; esac
-  for path in / /share/ /api/webhook /connect /remoteDesktopGateway/ /metrics; do
+  for path in / /share/ /api/webhook /connect /remoteDesktopGateway/ /metrics /logo/1.png /status /guide.xml; do
     case $path in
       /share/) [ "$fq" != share.chrismiller.xyz ] && continue ;;
       # Argo CD's GitHub webhook: the one ci. path outside the admin SSO gate.
       /api/webhook) [ "$fq" != ci.chrismiller.xyz ] && continue ;;
       # kvm-rdp gateway: only two Exact paths are routed; / and /metrics must 404.
       /connect|/remoteDesktopGateway/|/metrics) [ "$fq" != kvm.mac.luma.chrismiller.xyz ] && continue ;;
+      # spelunkr-iptv: only /logo/ is public (Plex fetches logos only from public addresses);
+      # the rest, the guide and the API included, must 404. Never probe /stream/: a
+      # mistake there would tune a channel and pull from archive.org.
+      /logo/1.png|/status|/guide.xml) [ "$fq" != spelunkr-iptv.chrismiller.xyz ] && continue ;;
     esac
     # One line per row whatever happens: a curl failure collapses to "000 err=<exit>".
     raw=$(curl -sS -o /dev/null --max-time 15 --resolve "$fq:443:192.168.0.7" \

@@ -99,6 +99,17 @@ updates: bump the sha, and first run a one-off Job with
   `FSEventLibraryPartialScanEnabled=1`.
 - Per-client: set **Burn subtitles → Only image formats**; otherwise ASS/PGS
   subtitles (anime) force a CPU transcode.
+- **Check the GPU is really in use.** When the GPU is in use, Plex's log line
+  `hardware transcoding: final decoder: …, final encoder: …` names it. On
+  2026-12-24 both were blank in every session: the RX 580 was stuck at
+  `/sys/class/drm/card0/device/power_state` `D3cold`, with `power/runtime_status`
+  `error`. Opening `/dev/dri/renderD128` failed with "Invalid argument", so Plex
+  quietly fell back to the CPU. Check:
+  `kubectl -n media exec deploy/mm-plex -c plex -- cat /sys/class/drm/card0/device/power_state /sys/class/drm/card0/device/power/runtime_status`
+  (expect `D0` and `active` or `suspended`). The fix is a power-cycle of middle
+  (`--reboot-mode powercycle`, the same as after a kexec). `amdgpu.runpm=0` in
+  middle's machine config would stop the driver powering the card down when
+  idle, which is likely what wedged it. Not yet done.
 
 ## Retention: Maintainerr
 
@@ -346,6 +357,25 @@ and setting.
   /media/grabbers/devices/4/channelmap` (key = number) and `POST
   /livetv/dvrs?device=<uuid>&lineup=<xmltv lineup>`. In the UI, pick
   the XMLTV link at the guide step, not a suggested lineup.
+- **Logos are the one public part.** Plex won't fetch an image from a private
+  address. The cluster URL fails with "operation aborted by pre-request
+  callback", and Plex's apps couldn't reach it anyway. So `LOGO_URL` points logo
+  links at `https://spelunkr-iptv.chrismiller.xyz`, whose Ingress routes only
+  `/logo/`. Never route anything else there: a public `/stream/` would let anyone
+  use our tuners and archive.org's bandwidth. After changing `LOGO_URL`, reload
+  the guide (`POST /livetv/dvrs/5/reloadGuide`) so Plex reads the new links.
+- **How far ahead it runs adapts to archive.org.** The lead is `LEAD_MS` (30 s)
+  plus twice the slowest recent wait for archive.org to start a cut, up to
+  `LEAD_MAX_MS` (90 s). Old waits count half as much every 30 minutes. It times
+  the cuts it already fetches, so archive.org gets no extra requests. A longer
+  lead fetches the same bytes earlier, and at most about 90 s goes unwatched when
+  a viewer leaves. `GET /status` (from inside the cluster) shows `lead_ms` and
+  `archive_wait_ms`, and the log says when a slow cut raised the lead.
+- **Plex Web always re-encodes Live TV.** It asks for DASH, and for a live stream
+  Plex won't remux ("avoiding video remux due to live stream"), so the video is
+  transcoded even though spelunkr already sends H.264/AAC. Plex's own recorder
+  copies the stream; only the last step to the browser costs CPU. The native
+  apps use HLS. They should play it without re-encoding.
 - The Deployment pins the image as `tag@digest`. Re-pin it by hand.
 - spelunkr.tv is a small operation, so keep this to one replica (two
   tuners) and no load tests. A cold start fetches about 40 files a second

@@ -45,8 +45,8 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: spelunkr-iptv
-          # Pinned to the a1eef20 build (prunes manifests the lineup dropped); bump tag and digest together.
-          image: git.realliance.net/chris/spelunkr-iptv:a1eef209b65e@sha256:b40f2cf7fe1e4a41d9e48a178552a7c26946f58505629ea1d4e5726ce070f6e5
+          # Pinned to the a618455 build (adaptive lead, LOGO_URL); bump tag and digest together.
+          image: git.realliance.net/chris/spelunkr-iptv:a618455c89f5@sha256:d405ca8ae7b50aaab453309f6a9649cf0cc2643f7cf0446db7a32e7ec99a7122
           imagePullPolicy: IfNotPresent
           ports:
             - {name: http, containerPort: 5004}
@@ -54,11 +54,19 @@ spec:
             # How Plex reaches this service; stream URLs in the lineup are built from it.
             - {name: BASE_URL, value: "http://spelunkr-iptv.media.svc.cluster.local:5004"}
             - {name: TUNER_COUNT, value: "2"}
+            # Plex fetches images only from public addresses ("aborted by pre-request
+            # callback" on the cluster URL), so logo links point at the public /logo/
+            # route below. Streams stay on BASE_URL.
+            - {name: LOGO_URL, value: "https://spelunkr-iptv.chrismiller.xyz"}
             # Cuts stream at playback speed and the next one is only requested when the
-            # current one ends, so LEAD_MS is the cushion archive.org gets at every seam
-            # (and Plex's head start on tune-in). Default 3 s; 10 s stays inside the
-            # 64-chunk (~2 MiB) viewer buffer. 600 s cuts halve the seams within a programme.
-            - {name: LEAD_MS, value: "10000"}
+            # current one ends, so the lead is Plex's cushion at every seam (and its head
+            # start on tune-in). Since a618455 it adapts: LEAD_MS plus twice the slowest
+            # recent wait for archive.org to start a cut (halving every 30 min), up to
+            # LEAD_MAX_MS, timed on the cuts already fetched (no extra requests). It was a
+            # fixed 10 s until 2026-12-24, which kept Plex's buffer always nearly empty.
+            # 600 s cuts halve the seams within a programme. /status shows lead_ms.
+            - {name: LEAD_MS, value: "30000"}
+            - {name: LEAD_MAX_MS, value: "90000"}
             - {name: CUT_SECS, value: "600"}
             - {name: CACHE_DIR, value: /cache}
             # The work is network I/O; two runtime threads are plenty.
@@ -67,9 +75,11 @@ spec:
           volumeMounts:
             - {name: cache, mountPath: /cache}
           resources:
-            # Measured: ~15 MB idle, ~20 MB with two channels streaming; CPU is mostly TLS on the archive.org download.
-            requests: {cpu: 25m, memory: 32Mi}
-            limits: {memory: 128Mi}
+            # Measured: ~15 MB idle, ~20 MB with two channels streaming (fixed 10 s lead); CPU is mostly TLS on
+            # the archive.org download. Each playing channel now also keeps a backlog sized to LEAD_MAX_MS:
+            # 64 + 8/s x 90 s = 784 chunks of 32 KiB, ~25 MiB, so two channels can reach ~70 MiB.
+            requests: {cpu: 25m, memory: 48Mi}
+            limits: {memory: 192Mi}
           startupProbe:
             # The first lineup load fetches ~40 small files one second apart; later starts reuse the cache.
             httpGet: {path: /healthz, port: http}
@@ -104,3 +114,27 @@ spec:
   selector: {app: spelunkr-iptv}
   ports:
     - {name: http, port: 5004, targetPort: http}
+---
+# Channel logos only, in public (2026-12-24): Plex will not fetch an image from a
+# private address, and its apps and plex.tv's image service cannot reach the cluster
+# URL anyway. The logos are drawn from spelunkr's public lineup. Only /logo/ is
+# routed: streams, the guide and the HDHomeRun API stay cluster-internal (a public
+# stream would let anyone spend our tuners and archive.org's bandwidth).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: spelunkr-iptv-logos
+  labels: {app: spelunkr-iptv}
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: spelunkr-iptv.chrismiller.xyz
+      http:
+        paths:
+          - path: /logo/
+            pathType: Prefix
+            backend:
+              service:
+                name: spelunkr-iptv
+                port:
+                  name: http
