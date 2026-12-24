@@ -54,6 +54,10 @@ ROOTS = (SSD_ROOT, MEDIA_ROOT)
 # The MKV is written here, on the media volume, so Radarr's import is a rename.
 STAGING = Path("/media/complete/disc-remux")
 FAILED_MARKER = ".disc-remux-failed"
+# In a staging folder: its video is the download itself, not a copy of a disc.
+# The name cannot tell them apart: a release names its file after itself, and so
+# does SABnzbd's job, so a plain video can be <job>.mkv like a copy (2026-12-24).
+PLAIN_MARKER = ".disc-remux-plain"
 # Held while a run drains, next to the staging folder on the shared volume. The
 # CronJob's Forbid does not cover a Job made with `kubectl create job --from`,
 # and two runs at once would copy the same disc.
@@ -625,6 +629,8 @@ def process(job: Path, root: Path, staging: Path, radarr: Radarr, sab: Sab | Non
     videos = find_videos(job)
     if (earlier := staged_video(job, staging)) is not None:
         video = earlier  # copied on an earlier run that stopped before the import
+        # A folder staged before PLAIN_MARKER existed goes by the name, as it did then.
+        from_disc = video.name == output.name and not (output.parent / PLAIN_MARKER).exists()
         log("  resuming the import of an earlier copy")
     elif (sources := find_sources(job)):
         override = title_override(job)
@@ -636,6 +642,7 @@ def process(job: Path, root: Path, staging: Path, radarr: Radarr, sab: Sab | Non
             return "planned"
         output.parent.mkdir(parents=True, exist_ok=True)
         video = remux(choice, output, run, free)
+        from_disc = True
     elif len(videos) == 1:
         # Not a disc after all: import the file as it is. Radarr cannot see the
         # SSD, so it moves to the staging folder first (a copy from the SSD).
@@ -643,12 +650,13 @@ def process(job: Path, root: Path, staging: Path, radarr: Radarr, sab: Sab | Non
         if dry_run:
             return "planned"
         output.parent.mkdir(parents=True, exist_ok=True)
+        (output.parent / PLAIN_MARKER).touch()  # before the move, so a retry knows
         video = Path(shutil.move(str(videos[0]), str(output.parent / videos[0].name)))
+        from_disc = False
     else:
         raise BadRelease(f"no VIDEO_TS or .iso, and {len(videos)} video files")
     if dry_run:
         return "planned"
-    from_disc = video.name == output.name
     radarr.import_file(movie_id, video, nzo_id, from_disc=from_disc)
     if how == "radarr queue":
         try:

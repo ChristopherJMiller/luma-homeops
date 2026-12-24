@@ -553,6 +553,40 @@ def test_a_plain_video_keeps_radarrs_quality(tmp_path):
     assert sim.movies[134]["qualityProfileId"] == 4  # not from a disc: Radarr may still upgrade it
 
 
+def test_a_plain_video_named_like_the_job_keeps_radarrs_quality(tmp_path):
+    # The Muppets Yule Log (2026-12-24): the release names its file after itself, and
+    # so does SABnzbd's job, so the file was <job>.mkv, the name of a disc copy.
+    # It went in as DVD, not WEBRip-2160p.
+    root = tmp_path / "disc"
+    job = root / "Baby.Mozart.1998.2160p.WEBRip {tmdb-46843}"
+    job.mkdir(parents=True)
+    (job / f"{job.name}.mkv").write_bytes(b"mkv")
+    sim = RadarrSim([MOZART])
+    sim.guess = "WEBRip-2160p"
+    assert drain(root, radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy) == 0
+    assert sim.imports[0]["quality"]["quality"]["name"] == "WEBRip-2160p"
+    assert sim.movies[134]["qualityProfileId"] == 4  # not from a disc: no Old Media either
+
+
+def test_a_plain_video_named_like_the_job_keeps_its_quality_on_the_retry(tmp_path):
+    root = tmp_path / "disc"
+    job = root / "Baby.Mozart.1998.2160p.WEBRip {tmdb-46843}"
+    job.mkdir(parents=True)
+    (job / f"{job.name}.mkv").write_bytes(b"mkv")
+    sim = RadarrSim([MOZART])
+    sim.guess = "WEBRip-2160p"
+    broken = sim.routes()
+    broken[("GET", "/api/v3/manualimport")] = lambda p, b: []
+    assert drain(root, m.Radarr("http://radarr", "k", opener=FakeHttp(broken)), None, "disc", 1,
+                 run=FakeRun(), free=roomy) == 1
+    staged = tmp_path / "staging" / job.name / f"{job.name}.mkv"
+    assert staged.exists() and (staged.parent / m.PLAIN_MARKER).exists()
+    (job / m.FAILED_MARKER).unlink()
+    assert drain(root, radarr_for(sim), None, "disc", 1, run=FakeRun(), free=roomy) == 0
+    assert sim.imports[-1]["quality"]["quality"]["name"] == "WEBRip-2160p"
+    assert sim.movies[134]["qualityProfileId"] == 4 and not staged.parent.exists()
+
+
 def test_drain_empties_the_ssd_first_then_oldest_first(tmp_path):
     ssd, media = tmp_path / "ssd" / "disc-done", tmp_path / "media" / "disc"
     movies = [dict(MOZART, id=i, tmdbId=1000 + i) for i in range(3)]
