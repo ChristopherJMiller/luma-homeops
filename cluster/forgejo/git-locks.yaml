@@ -1,0 +1,110 @@
+---
+# Stale git lock files in the forge's repos (2026-12-24). Git holds a `*.lock` for a moment while it
+# updates a ref; a push killed in that moment leaves it behind, and every later push to that ref
+# fails with "cannot lock ref ... File exists" until someone deletes it. One did, for a day, on
+# 2026-12-23. Every 10 minutes this looks for lock files older than 15 minutes and fails, listing
+# them, if there are any. ForgejoStaleGitLock (cluster/prometheus-stack/rules/job-alerts.yaml) fires
+# when it has not succeeded for 25 minutes. It only looks: the fix is by hand (docs/forgejo.md,
+# "Stale git lock files").
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forgejo-git-locks
+---
+# Like forgejo-dump: may exec into the Forgejo pod and nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: forgejo-git-locks
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["forgejo"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: forgejo-git-locks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: forgejo-git-locks
+subjects:
+  - kind: ServiceAccount
+    name: forgejo-git-locks
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: forgejo-git-locks
+  labels:
+    app.kubernetes.io/name: forgejo-git-locks
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3 # their pods keep the list of files
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: forgejo-git-locks
+        spec:
+          serviceAccountName: forgejo-git-locks
+          restartPolicy: Never
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: home
+              emptyDir: {}
+          containers:
+            - name: check
+              image: alpine/k8s:1.38.0@sha256:458c9a0c7d1d2b41405b932f03a55d0564b303d29ef65b6e7fbfdd0c989b47a9 # same pin as forgejo-dump
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              env:
+                - {name: HOME, value: /home/check}
+              volumeMounts:
+                - {name: home, mountPath: /home/check}
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi
+              command: ["/bin/bash"]
+              args:
+                - -c
+                - |
+                  set -uo pipefail
+                  # BusyBox find in the Forgejo image: no -printf, but -mmin and -exec ... + work.
+                  if ! stale=$(kubectl -n forgejo exec deploy/forgejo -c forgejo -- \
+                      find /repos -name '*.lock' -mmin +15 -exec ls -l {} +); then
+                    echo "could not look inside the Forgejo pod; is Forgejo up?"
+                    exit 2
+                  fi
+                  if [ -n "$stale" ]; then
+                    echo "git lock files older than 15 minutes; pushes to these refs fail with 'cannot lock ref':"
+                    printf '%s\n' "$stale"
+                    echo "Runbook: docs/forgejo.md, \"Stale git lock files\"."
+                    exit 1
+                  fi
+                  echo "no stale git lock files"

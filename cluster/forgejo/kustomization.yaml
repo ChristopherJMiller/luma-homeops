@@ -20,6 +20,7 @@ resources:
   - backup-rbac.yaml
   - backup-b2.yaml
   - backup-cronjob.yaml
+  - git-locks.yaml # stale git lock files; alert ForgejoStaleGitLock
 configMapGenerator:
   # Forgejo custom/ template overrides, mounted by the Helm release (forgejo-release.yaml). The fork
   # image's patch carries the Realliance account link, so the user settings menu has no override.

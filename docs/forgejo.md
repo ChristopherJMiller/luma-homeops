@@ -186,6 +186,35 @@ A real web path would mean setting `ENABLE_INTERNAL_SIGNIN=true` in `forgejo-rel
 restarts the pod. Give `forgejo-admin` TOTP first, and sign in at `/user/login?local=1`. Not done:
 the decision is to keep the form off.
 
+## Stale git lock files
+
+**Symptom:** every push to one branch fails with `remote: error: cannot lock ref 'refs/heads/main':
+Unable to create '/repos/<owner>/<repo>.git/./refs/heads/main.lock': File exists`. Git holds a
+`*.lock` only while it updates a ref. A push killed in that moment, for example by a dropped
+connection, leaves the lock behind, and git refuses every later update of that ref. In the logs
+the pushes look fine: `git-receive-pack` returns 200 and the pre-receive hook passes, but no
+`post-receive` follows. That happened on 2026-12-23, and a member's `main` was stuck for a day.
+
+**Alert:** `ForgejoStaleGitLock` (`cluster/prometheus-stack/rules/job-alerts.yaml`). The
+`forgejo-git-locks` CronJob (`cluster/forgejo/git-locks.yaml`) runs every 10 minutes. It
+execs into the pod and fails, listing the files, while any `*.lock` under `/repos` is older than
+15 minutes. The alert fires after 25 minutes without a successful run. That is about 45 minutes
+after the push that left the lock, and a single failure during a Forgejo restart doesn't trip it.
+`could not look inside the Forgejo pod` in the job's log means the check failed, not a lock.
+
+**Fix, by hand** (the check only looks):
+
+```bash
+kubectl -n forgejo logs -l app.kubernetes.io/name=forgejo-git-locks --tail=20   # which files
+kubectl -n forgejo exec deploy/forgejo -c forgejo -- sh -c 'ps -o pid,etime,args | grep "git " | grep -v grep'
+```
+
+If no git process is running in that repo, delete the listed files. Then `git fsck
+--connectivity-only` inside the repo should report no errors. The branch stays where it was.
+The next push brings in the stuck commit as a normal fast-forward, if the pusher still has it.
+The pod's image has BusyBox, so `find` has no `-printf`. Use `-exec ls -l {} +`; a `-printf`
+fails silently behind `2>/dev/null` and finds nothing.
+
 ## Backups and restore
 
 | What | When | Where (Realliance B2, object-locked 30 days, no-delete keys) |
