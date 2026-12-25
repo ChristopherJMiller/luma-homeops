@@ -56,7 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: DeterminateSystems/nix-installer-action@v20
+      - uses: DeterminateSystems/nix-installer-action@v23
 
       # The bearer check's tests (0a Task 3): a failing auth rule never ships.
       - name: Inbound-auth tests
