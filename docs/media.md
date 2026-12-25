@@ -101,15 +101,25 @@ updates: bump the sha, and first run a one-off Job with
   subtitles (anime) force a CPU transcode.
 - **Check the GPU is really in use.** When the GPU is in use, Plex's log line
   `hardware transcoding: final decoder: …, final encoder: …` names it. On
-  2026-12-24 both were blank in every session: the RX 580 was stuck at
-  `/sys/class/drm/card0/device/power_state` `D3cold`, with `power/runtime_status`
-  `error`. Opening `/dev/dri/renderD128` failed with "Invalid argument", so Plex
-  quietly fell back to the CPU. Check:
-  `kubectl -n media exec deploy/mm-plex -c plex -- cat /sys/class/drm/card0/device/power_state /sys/class/drm/card0/device/power/runtime_status`
-  (expect `D0` and `active` or `suspended`). The fix is a power-cycle of middle
-  (`--reboot-mode powercycle`, the same as after a kexec). `amdgpu.runpm=0` in
-  middle's machine config would stop the driver powering the card down when
-  idle, which is likely what wedged it. Not yet done.
+  2026-12-24 both were blank in every session, and had been since middle booted
+  on 2026-12-06. The RX 580's `power/runtime_active_time` was 110 s against 18.8
+  days of uptime. amdgpu's runtime power management (`runpm`, default auto,
+  which on Polaris means BACO, chip off, after 5 s idle) put the card to sleep
+  about two minutes after boot, and the first wake failed. Linux never retries a
+  failed wake: `power/runtime_status` stays `error` (`power_state` reads
+  `D3cold`, its root port `00:01.1` asleep too), opening `/dev/dri/renderD128`
+  fails with "Invalid argument", and Plex quietly falls back to the CPU. The
+  reason the wake failed was in that boot's kernel log, which is gone: middle's
+  ring buffer holds about a day, and kernel logs are not shipped anywhere. No
+  PCIe errors were counted (`aer_dev_*` all 0). Nothing shows a hardware
+  transcode on this card since it went back to Plex on 2026-10-27, because that
+  check was of its probe, not of a transcode. Check:
+  `kubectl -n media exec deploy/mm-plex -c plex -- sh -c 'cd /sys/bus/pci/devices/0000:10:00.0 && cat power_state power/runtime_status power/runtime_active_time'`.
+  `runtime_status` must never be `error`, and `runtime_active_time` (ms) should
+  grow during a transcode. The fix is `amdgpu.runpm=0` together with a
+  power-cycle of middle (`--reboot-mode powercycle`, as after a kexec). A
+  power-cycle alone would most likely wedge it again within minutes of boot.
+  Not yet done.
 
 ## Retention: Maintainerr
 
