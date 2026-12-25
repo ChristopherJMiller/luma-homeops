@@ -21,7 +21,7 @@
 # The patch is applied to the installed package rather than built from source:
 # upstream's own build is what produces the frontend bundle, the Gramps addons
 # and the venv, and none of that should be reproduced here to change a few lines.
-FROM ghcr.io/gramps-project/grampsweb:latest@sha256:ac4db1ba963f5d2604e6b9a34be50c5a2c37271699f5a6df93c9492ecc8870e5
+FROM ghcr.io/gramps-project/grampsweb:latest@sha256:f56a7e70b249b7cf2c740ae18efe90a736f9c1405e9e29656447cc84956bdba0
 
 # negative-role-permissions.patch is a BACKPORT, not ours: upstream fixed the
 # 500 itself (#998, 2026-09-22) but has not rebuilt the image since, so the fix
