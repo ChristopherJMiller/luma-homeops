@@ -40,7 +40,7 @@ spec:
               # The operator's configured Spilo image, same digest (D18):
               # kubectl -n postgres-operator get operatorconfiguration
               #   postgres-operator -o jsonpath='{.configuration.docker_image}'
-              image: ghcr.io/zalando/spilo-16:3.2-p3@sha256:b59493aaba6e35c017f22954fa09548060616c8669c58ab2b368689f0ee21884
+              image: ghcr.io/zalando/spilo-16:3.3-p3@sha256:0a59aa400727c0a6fac9635f17b09aece9a7ae5e58f0979b1bb0b7e30fb82665
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities: {drop: [ALL]}
