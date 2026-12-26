@@ -1,0 +1,125 @@
+---
+name: fastmail-files-mcp image
+
+# fastmail-mcp in complement mode for /fastmail/mcp (cluster/personal-mcp,
+# docs/personal-mcp.md), built from a PINNED commit of Chris's fork
+# (images/fastmail-files-mcp/source.sh) with the fork's own Dockerfile.
+#
+# Built here rather than in the fork because GHCR denied the fork's workflow
+# token at the manifest push (2026-12-26). The same pattern as gramps-mcp:
+# source elsewhere, image published by this repo. The fork's galaxy workflow
+# still runs the test suite and the smoke checks on every galaxy push.
+#
+# Tags :sha-<short fork commit> (what the Deployment pins) and :latest.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - images/fastmail-files-mcp/**
+      - .github/workflows/fastmail-files-mcp-image.yml
+  pull_request:
+    paths:
+      - images/fastmail-files-mcp/**
+      - .github/workflows/fastmail-files-mcp-image.yml
+  workflow_dispatch:
+
+concurrency:
+  group: fastmail-files-mcp-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/christopherjmiller/fastmail-files-mcp
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the pinned source
+        run: |
+          set -eu
+          . images/fastmail-files-mcp/source.sh
+          case "$FASTMAIL_MCP_REF" in
+            *[!0-9a-f]*|"") echo "FASTMAIL_MCP_REF must be a full commit sha" >&2; exit 1;;
+          esac
+          [ "${#FASTMAIL_MCP_REF}" = 40 ] || { echo "FASTMAIL_MCP_REF must be 40 hex chars" >&2; exit 1; }
+          {
+            echo "SRC_REPO=$FASTMAIL_MCP_REPO"
+            echo "SRC_REF=$FASTMAIL_MCP_REF"
+            echo "SHORT=${FASTMAIL_MCP_REF::7}"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SRC_REPO }}
+          ref: ${{ env.SRC_REF }}
+          path: src
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: src/package-lock.json
+
+      # The fork's own gate, re-run on exactly the commit being shipped.
+      - name: Test the pinned source
+        working-directory: src
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build (load locally for the smoke checks)
+        uses: docker/build-push-action@v6
+        with:
+          context: src
+          # amd64 only: every galaxy node is x86_64.
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ env.IMAGE }}:sha-${{ env.SHORT }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.SRC_REF }}
+            org.opencontainers.image.description=fastmail-mcp (complement mode) built from ${{ env.SRC_REPO }}@${{ env.SRC_REF }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Fails closed on purpose: HTTP mode without an issuer must refuse to
+      # start rather than come up and serve unauthenticated.
+      - name: Verify it refuses to start without an issuer, as non-root
+        run: |
+          set -eux
+          img="${IMAGE}:sha-${SHORT}"
+          out="$(docker run --rm -e FASTMAIL_HTTP_ADDR=:8080 -e FASTMAIL_TOOLS=files "$img" 2>&1 || true)"
+          echo "$out"
+          echo "$out" | grep -q "OIDC_ISSUER is required"
+          [ "$(docker run --rm --entrypoint id "$img" -u)" = "1000" ]
+
+      - name: Push
+        if: github.event_name != 'pull_request'
+        run: |
+          set -eux
+          docker push "${IMAGE}:sha-${SHORT}"
+          docker tag "${IMAGE}:sha-${SHORT}" "${IMAGE}:latest"
+          docker push "${IMAGE}:latest"
+          ref="$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:sha-${SHORT}")"
+          echo "### Image" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`${IMAGE}:sha-${SHORT}@${ref#*@}\`" >> "$GITHUB_STEP_SUMMARY"
