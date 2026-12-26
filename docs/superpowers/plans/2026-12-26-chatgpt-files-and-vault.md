@@ -35,7 +35,7 @@ W2 and W3 run in parallel with W1, and meet at stage 2/3 deploys.
 ## Stage 0: desktop sync (done 2026-12-26)
 
 - [x] Delete meloetta's stale bisync lock. The next run succeeded: 1,198 checks, 0 diffs.
-- [x] `--max-lock 5m` committed on nixos-configs branch `webdav-sync-max-lock`. Push and PR wait on C1.
+- [x] `--max-lock 5m` on nixos-configs branch `webdav-sync-max-lock`, pushed over HTTPS (C1) as nixos-configs PR #4. Merging and rebuilding is Chris's (C4).
 
 ## Stage 1: auth plumbing (W1)
 
@@ -46,14 +46,14 @@ W2 and W3 run in parallel with W1, and meet at stage 2/3 deploys.
 - tests in `config_test.go` and `verify_test.go`.
 
 **Steps:**
-- [ ] Add the optional env `RESOURCE_CLIENTS`, comma-separated `path=clientid` pairs.
+- [x] Add the optional env `RESOURCE_CLIENTS`, comma-separated `path=clientid` pairs.
   - Each path must be one of `MCP_RESOURCES`. Every `MCP_RESOURCES` entry must have exactly one client.
   - A duplicate, an empty side, or an unknown path stops startup.
-- [ ] When it is set, the facade checker becomes resource-aware: `X-Forwarded-Uri` picks the resource through the existing `resourceFor`, and the token's client (`clientIDOf`) must equal that resource's client exactly. The prefix rule and grandfathering are off in this mode, and a URI with no configured resource is denied.
-- [ ] When it is unset, behaviour is unchanged.
+- [x] When it is set, the facade checker becomes resource-aware: `X-Forwarded-Uri` picks the resource through the existing `resourceFor`, and the token's client (`clientIDOf`) must equal that resource's client exactly. The prefix rule and grandfathering are off in this mode, and a URI with no configured resource is denied.
+- [x] When it is unset, behaviour is unchanged.
   - The family instance's existing tests pass unmodified.
   - Add one test asserting that unset means the old checker.
-- [ ] **Tests:**
+- [x] **Tests:**
   - exact client passes;
   - the other resource's client → 401;
   - the `mcp-` prefix → 401;
@@ -62,8 +62,8 @@ W2 and W3 run in parallel with W1, and meet at stage 2/3 deploys.
   - `/vault/mcp?x=1` and `/vault/mcp/sub` → `/vault/mcp`;
   - multi-`aud` with `azp` → uses `azp`;
   - `RESOURCE_CLIENTS` parse errors.
-- [ ] `go test ./...` in a nix shell (`nix develop --command` or `nix shell nixpkgs#go`).
-- [ ] Commit: `mcp-jwt-auth: optional exact client per resource (RESOURCE_CLIENTS)`.
+- [x] `go test ./...` in a nix shell (`nix develop --command` or `nix shell nixpkgs#go`).
+- [x] Commit: `mcp-jwt-auth: optional exact client per resource (RESOURCE_CLIENTS)`.
 
 CI (`.github/workflows/mcp-jwt-auth.yml`) publishes `:sha-<short>` on push to main.
 
@@ -71,23 +71,23 @@ CI (`.github/workflows/mcp-jwt-auth.yml`) publishes `:sha-<short>` on push to ma
 
 **Files:** `cluster/oauth2-proxy/mcp-jwt-auth-admin.yaml`, `cluster/oauth2-proxy/kustomization.yaml`.
 
-- [ ] Deployment, Service and Middleware named `mcp-jwt-auth-admin`, copied from `mcp-jwt-auth.yaml`, with these differences:
+- [x] Deployment, Service and Middleware named `mcp-jwt-auth-admin`, copied from `mcp-jwt-auth.yaml`, with these differences:
   - `EMAILS_FILE` mounts the `emails-admin` Secret (the same Secret oauth2-proxy-admin reads; check its key name);
   - `MCP_RESOURCES=/fastmail/mcp,/vault/mcp`;
   - `RESOURCE_CLIENTS=/fastmail/mcp=chatgpt-files,/vault/mcp=chatgpt-vault`;
   - no grandfathered mount.
-- [ ] The Middleware leaves `trustForwardHeader` at its default (false), with a comment saying why it must stay so.
-- [ ] Image: the new `sha-` tag from Task 1.1, after CI publishes it. Until then the manifest is not committed.
+- [x] The Middleware leaves `trustForwardHeader` at its default (false), with a comment saying why it must stay so.
+- [x] Image: the new `sha-` tag from Task 1.1, after CI publishes it. Until then the manifest is not committed.
 
 ### Task 1.3: Dex static clients
 
 **File:** `cluster/dex/config.secret.yaml` (git-crypt).
 
-- [ ] Add `chatgpt-files` and `chatgpt-vault`:
+- [x] Add `chatgpt-files` and `chatgpt-vault`:
   - `public: true`;
   - `redirectURIs: [https://chatgpt.com/connector_platform_oauth_redirect, http://localhost:8976/callback]`. The loopback is for `mcp-probe` in stage 1, safe under PKCE. If C3 reports a different callback, replace the first entry.
-- [ ] Neither id carries the `mcp-` prefix, so the family gate never admits them (spec §4.1).
-- [ ] Re-seal with `./sign.sh`, then commit both files. Do not echo the config.
+- [x] Neither id carries the `mcp-` prefix, so the family gate never admits them (spec §4.1).
+- [x] Re-seal with `./sign.sh`, then commit both files. Do not echo the config.
 
 ### Task 1.4: gateway paths
 
@@ -99,7 +99,7 @@ CI (`.github/workflows/mcp-jwt-auth.yml`) publishes `:sha-<short>` on push to ma
 
 ### Task 1.5: verify stage 1 live
 
-- [ ] **No token.** `curl` without a token on both paths → 401, and `WWW-Authenticate` names `/.well-known/oauth-protected-resource/<path>`.
+- [x] **No token.** `curl` without a token on both paths → 401, and `WWW-Authenticate` names `/.well-known/oauth-protected-resource/<path>`. Done 2026-12-26, along with a junk token (401 `invalid_token`), `--path-as-is` traversal (404), `/vault%2Fmcp` (404) and `/vault/mcpx` (401). The three signed-in checks below wait for one sign-in by Chris, done together with the real servers.
 - [ ] **Matching client.** `tools/mcp-probe` signs in with client `chatgpt-files` (loopback redirect, Chris signs in once) → `/fastmail/mcp` passes to the stub, and the stub shows `Authorization: Bearer …`.
 - [ ] **Wrong path.** The same token on `/vault/mcp` → 401. The mirror case is checked with `chatgpt-vault`.
 - [ ] **Gramps untouched.** `/gramps/mcp` still works for the existing ChatGPT connector, and the admin gate's logs show nothing for that path.
@@ -120,15 +120,15 @@ CI (`.github/workflows/mcp-jwt-auth.yml`) publishes `:sha-<short>` on push to ma
 
 ### Task 1.7: docs
 
-- [ ] `docs/personal-mcp.md`, the runbook:
+- [x] `docs/personal-mcp.md`, the runbook:
   - what each server is;
   - how to revoke (Fastmail app password, Dex client);
   - how to re-pin;
   - the hidden-path rule;
   - the phone-conflict caveat;
   - how to turn vault writes on.
-- [ ] `CLAUDE.md`: a topology row.
-- [ ] `docs/luma.md`: one line under "Gates and blockers outside Luma", saying that 0a's Dex work must carry the two static clients.
+- [x] `CLAUDE.md`: a topology row.
+- [x] `docs/luma.md`: one line under "Gates and blockers outside Luma", saying that 0a's Dex work must carry the two static clients.
 
 ## Stage 2: fastmail-mcp complement mode (W2, worker)
 
@@ -137,11 +137,11 @@ CI (`.github/workflows/mcp-jwt-auth.yml`) publishes `:sha-<short>` on push to ma
 - **Do not modify `main`**, which holds Chris's Sieve work.
 - All work goes on a new branch `galaxy`, cut from `upstream/main`.
 
-- [ ] **HTTP transport.** Streamable HTTP, stateless, via the MCP TS SDK the repo already uses (`@modelcontextprotocol/server`).
+- [x] **HTTP transport.** Streamable HTTP, stateless, via the MCP TS SDK the repo already uses (`@modelcontextprotocol/server`).
   - Selected by `FASTMAIL_HTTP_ADDR` (e.g. `:8080`); stdio stays the default.
   - `GET /healthz` returns 200 without auth.
   - The MCP endpoint is `/mcp`.
-- [ ] **Token check in HTTP mode** (spec §4.4). Uses `jose` (or the closest existing dependency):
+- [x] **Token check in HTTP mode** (spec §4.4). Uses `jose` (or the closest existing dependency):
   - discovery and JWKS from `OIDC_ISSUER`;
   - verify signature, `iss` and `exp`;
   - client = `aud` if single, else `azp`, which must equal `EXPECTED_CLIENT_ID`;
@@ -150,29 +150,29 @@ CI (`.github/workflows/mcp-jwt-auth.yml`) publishes `:sha-<short>` on push to ma
   - 401 with `WWW-Authenticate: Bearer` on any failure;
   - HTTP mode **refuses to start** without `OIDC_ISSUER`, `EXPECTED_CLIENT_ID` and `ALLOWED_EMAILS_FILE`.
   - Unit tests use locally generated keys.
-- [ ] **Tool allowlist.** `FASTMAIL_TOOLS` is a comma-separated list of groups (`email-read`, `email-write`, `contacts`, `calendar`, `files`, `system`, matching `src/tools/*`).
+- [x] **Tool allowlist.** `FASTMAIL_TOOLS` is a comma-separated list of groups (`email-read`, `email-write`, `contacts`, `calendar`, `files`, `system`, matching `src/tools/*`).
   - When set, `tools/list` and `tools/call` see only those groups.
   - An unknown group stops startup.
   - Unset means today's behaviour.
-- [ ] **JMAP token optional.** `FASTMAIL_API_TOKEN` is required only if an enabled group needs JMAP. With `FASTMAIL_TOOLS=files` the server starts without it.
-- [ ] **File tools** (new group `files`, all `READ_ONLY` annotations in `src/tool-policy.ts`, using `FASTMAIL_WEBDAV_*`):
+- [x] **JMAP token optional.** `FASTMAIL_API_TOKEN` is required only if an enabled group needs JMAP. With `FASTMAIL_TOOLS=files` the server starts without it.
+- [x] **File tools** (new group `files`, all `READ_ONLY` annotations in `src/tool-policy.ts`, using `FASTMAIL_WEBDAV_*`):
   - `list_files(path)`: name, type, size, modified, etag; bounded at 1,000 entries, with a truncation flag;
   - `stat_file(path)`;
   - `read_file(path)`: text up to 1 MiB, with charset handling; images as MCP image content up to 4 MiB; other binaries as metadata plus "binary file not shown";
   - `find_files(glob, path?)`: recursive `PROPFIND Depth: 1` walk, bounded by depth 8, 5,000 entries and 20 s, reporting truncation.
   - Paths reuse `sanitizeRemotePath`; the empty path means the base.
-- [ ] **Hidden paths** (spec §5.3). `FASTMAIL_WEBDAV_HIDDEN_PATHS`:
+- [x] **Hidden paths** (spec §5.3). `FASTMAIL_WEBDAV_HIDDEN_PATHS`:
   - enforced in one resolver used by every WebDAV operation, `save_attachment_to_webdav` included;
   - normalisation: percent-decode, NFC, case-fold;
   - listings omit hidden entries, walks skip them, direct access errors with `This path is not available through this connector.`;
   - tests per spec §5.3.
-- [ ] **README.** Document the five additions (HTTP transport, token check, tool allowlist, optional token, file tools plus hidden paths) as generic features, with no galaxy specifics.
-- [ ] **Image.**
+- [x] **README.** Document the five additions (HTTP transport, token check, tool allowlist, optional token, file tools plus hidden paths) as generic features, with no galaxy specifics.
+- [x] **Image.** The fork's workflow could not publish: GHCR denied its token at the manifest push under both `fastmail-mcp` and `fastmail-mcp-galaxy`. So `galaxy-image.yml` now tests and smoke-checks only, and this repo builds the image (`.github/workflows/fastmail-files-mcp-image.yml` from the commit pinned in `images/fastmail-files-mcp/source.sh`). That gives `ghcr.io/christopherjmiller/fastmail-files-mcp:sha-54e4064`, which is public.
   - A `Dockerfile`: multi-stage, `node:<lts>-slim` pinned by digest, non-root, `CMD ["node","dist/index.js"]`.
   - `.github/workflows/galaxy-image.yml`: on push to `galaxy`, build and push `ghcr.io/christopherjmiller/fastmail-mcp:sha-<short>`, then smoke-run the image to check it refuses to start in HTTP mode without `OIDC_ISSUER`.
-- [ ] **Gate.** `npm test` and `npm run build` pass; upstream's tests still pass.
-- [ ] **Commits.** Commit on `galaxy` in logical commits. **Do not push.**
-- [ ] **Report:** branch head, test summary, any upstream test that had to change (and why), and anything left undone.
+- [x] **Gate.** `npm test` and `npm run build` pass; upstream's tests still pass.
+- [x] **Commits.** Commit on `galaxy` in logical commits. **Do not push.**
+- [x] **Report:** branch head, test summary, any upstream test that had to change (and why), and anything left undone.
 
 **Sieve.** Re-porting it is deferred. `main` keeps it as is, and the spec's "re-port to a `sieve` branch" becomes a follow-up.
 
@@ -199,25 +199,25 @@ CI (`.github/workflows/mcp-jwt-auth.yml`) publishes `:sha-<short>` on push to ma
 | `VAULT_AUTH_DISABLED_FOR_LOCAL_DEV` | **does not exist**: there is no bypass. Local dev uses a test issuer. |
 
 **Tasks:**
-- [ ] **WebDAV client.** PROPFIND (Depth 1), GET with ETag, PUT with optional `If-Match`, MOVE, MKCOL.
+- [x] **WebDAV client.** PROPFIND (Depth 1), GET with ETag, PUT with optional `If-Match`, MOVE, MKCOL.
   - A path resolver confines everything to `VAULT_ROOT` and normalises as spec §5.3.
   - There is no DELETE method, except the trash pruner, which may only delete under `.trash/vault-mcp/`.
-- [ ] **Index** (spec §5.2):
+- [x] **Index** (spec §5.2):
   - a startup walk, then a poll by etag;
   - parse frontmatter, wikilinks/embeds (`[[a|b]]`, `[[a#h]]`, `![[x]]`), headings, inline and frontmatter tags, and aliases;
   - backlinks; BM25 full text;
   - link resolution by Obsidian's rules (shortest unique path, case-insensitive).
-- [ ] **Read tools** (spec §5.2 table):
+- [x] **Read tools** (spec §5.2 table):
   - `search`/`fetch` match OpenAI's MCP shapes: `search` → `{results:[{id,title,url}]}`, `fetch` → `{id,title,text,url,metadata}`;
   - `url` is `obsidian://open?vault=<VAULT_NAME>&file=<path without .md>`;
   - all annotated `readOnlyHint: true`.
-- [ ] **Bases.** Parse `.base` YAML (`filters`, `views[].{type,name,filters,order,sort,limit}`, `properties`). Evaluate exactly:
+- [x] **Bases.** Parse `.base` YAML (`filters`, `views[].{type,name,filters,order,sort,limit}`, `properties`). Evaluate exactly:
   - `and`/`or`/`not` groups;
   - comparisons `==` and `!=`, with `!` negation;
   - `file.inFolder("x")`, `link("x")` (equality against a property holding a link), property references (`prop`, `note.prop`, `file.name`, `file.path`, `file.folder`).
 
   Anything else marks the view unsupported, and `query_base` returns the raw definition and a `query_notes` hint, never partial rows. Synthetic fixtures in the repo cover every construct. An **opt-in** test (`VAULT_FIXTURE_DIR=~/Fastmail/ObsidianVault cargo test -- --ignored real_vault`) evaluates every real base and prints only counts and unsupported constructs.
-- [ ] **Write tools** (spec §5.2 and §5.4), compiled in but registered only when `VAULT_WRITES=true`:
+- [x] **Write tools** (spec §5.2 and §5.4), compiled in but registered only when `VAULT_WRITES=true`:
   - version tokens; `If-Match` with a fallback re-read-and-compare;
   - the trash copy before any overwrite;
   - confinement to `.md` files;
@@ -226,17 +226,17 @@ CI (`.github/workflows/mcp-jwt-auth.yml`) publishes `:sha-<short>` on push to ma
   - write results include the note's last-modified time (§5.4.8);
   - correct annotations;
   - tests against an in-process fake WebDAV server: stale-version refusal, trash copy, line-level property edit preserving the other lines byte-for-byte, a refused path, refused content.
-- [ ] **Token check** as W2, using `jsonwebtoken` plus JWKS, with unit tests on local keys.
-- [ ] **`/healthz`**, returning 200 once the first index build completes. It must not need auth.
-- [ ] **Image.** `Dockerfile` (or `nix build .#image`) plus `.github/workflows/image.yml` publishing `ghcr.io/christopherjmiller/vault-mcp:sha-<short>` on push to `main`.
-- [ ] **README.** Generic: Obsidian vault over any WebDAV server, for any MCP client. Apache-2.0 or MIT, matching Chris's other repos (check tandoor-mcp's license).
-- [ ] **Gate.** `cargo test`, `cargo clippy -- -D warnings` and `nix build` pass.
-- [ ] **Commits.** Commit on `main`; **do not push**. Report as for W2, plus the real-vault test's counts.
+- [x] **Token check** as W2, using `jsonwebtoken` plus JWKS, with unit tests on local keys.
+- [x] **`/healthz`**, returning 200 once the first index build completes. It must not need auth.
+- [x] **Image.** `Dockerfile` (or `nix build .#image`) plus `.github/workflows/image.yml` publishing `ghcr.io/christopherjmiller/vault-mcp:sha-<short>` on push to `main`.
+- [x] **README.** Generic: Obsidian vault over any WebDAV server, for any MCP client. Apache-2.0 or MIT, matching Chris's other repos (check tandoor-mcp's license).
+- [x] **Gate.** `cargo test`, `cargo clippy -- -D warnings` and `nix build` pass.
+- [x] **Commits.** Commit on `main`; **do not push**. Report as for W2, plus the real-vault test's counts.
 
 ## Stage 2/3 deploy (W1, after the workers report)
 
-- [ ] **Review each worker's diff.** Look at the auth middleware, the path resolver and the write guards above all, then run its tests yourself.
-- [ ] **Push.** Push per C1, wait for CI, record the image digests.
+- [x] **Review each worker's diff.** Look at the auth middleware, the path resolver and the write guards above all, then run its tests yourself. Done 2026-12-26. fastmail-mcp: 907/907 pass and the review found nothing. vault-mcp got two fixes (commit 0909539). A multi-audience token was accepted on `azp` alone; `aud` must now name the client. The allowlist kept its last good copy when emptied or unreadable; it now fails closed. After the fixes 79 tests pass. A privacy sweep of the history found no personal identifiers, and the only vault-name matches were generic words.
+- [x] **Push.** Push per C1, wait for CI, record the image digests. `fastmail-files-mcp:sha-54e4064@sha256:11fd4d5c…` (built in this repo) and `vault-mcp:sha-0909539@sha256:24673a4c…` (public repo `ChristopherJMiller/vault-mcp`). Both are public, and both manifests pass a server-side dry run, including the restricted Pod Security check.
 - [ ] **Swap in the real servers.** Replace the whoami stub with the real Deployments, pinned by digest.
   - fastmail-mcp: `FASTMAIL_TOOLS=files`, `FASTMAIL_WEBDAV_URL=https://myfiles.fastmail.com/`, `FASTMAIL_WEBDAV_HIDDEN_PATHS=ObsidianVault`, `FASTMAIL_HTTP_ADDR=:8080`.
   - vault-mcp: `VAULT_ROOT=ObsidianVault`, `VAULT_WRITES=false`.

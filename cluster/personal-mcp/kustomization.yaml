@@ -14,6 +14,10 @@ resources:
   - namespace.yaml
   - netpol-ingress-from-gateway.yaml
   - allowed-emails.yaml
+  # The whoami stub answers both Services until the Fastmail app passwords are
+  # sealed. Then replace it with fastmail-webdav.yaml, vault-webdav.yaml,
+  # fastmail-mcp.yaml and vault-mcp.yaml (both servers need their credential to
+  # start; vault-mcp's first index build fails without it).
   - stub.yaml
 # Default-deny, DNS, and egress to the internet on 80/443 only (Fastmail, plus
 # Dex's public issuer for token keys via the WAN /25). Never the cluster, the

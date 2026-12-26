@@ -1,0 +1,122 @@
+---
+# vault-mcp: Chris's Obsidian vault (Fastmail Files /ObsidianVault over WebDAV)
+# as notes, links and Bases, for ChatGPT at /vault/mcp. Source:
+# ChristopherJMiller/vault-mcp. Runbook: docs/personal-mcp.md.
+#
+# VAULT_WRITES stays "false" until the desktop sync sees same-size edits on all
+# three hosts and the phone's Remotely Save settings are checked (spec §6,
+# §5.4.8). One replica: the index is in memory and rebuilt at start.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vault-mcp
+  namespace: personal-mcp
+  labels:
+    app.kubernetes.io/name: vault-mcp
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vault-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vault-mcp
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vault-mcp
+          # Pinned by digest-bearing tag from vault-mcp's .github/workflows/image.yml.
+          # Needs commit 0909539 or later (aud must name the client; the allowlist
+          # fails closed).
+          image: ghcr.io/christopherjmiller/vault-mcp:sha-0909539@sha256:24673a4c8c7ad5917aea07c45c718b12e39b72c1442e4c79ccf3013e74007885
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: BIND_ADDR
+              value: 0.0.0.0:8080
+            - name: VAULT_WEBDAV_URL
+              value: https://myfiles.fastmail.com/
+            - name: VAULT_ROOT
+              value: ObsidianVault
+            - name: VAULT_NAME
+              value: ObsidianVault
+            - name: VAULT_POLL_SECS
+              value: "60"
+            - name: VAULT_WRITES
+              value: "false"
+            - name: VAULT_WEBDAV_USERNAME
+              valueFrom:
+                secretKeyRef: {name: vault-webdav, key: username}
+            - name: VAULT_WEBDAV_PASSWORD_FILE
+              value: /etc/personal-mcp/webdav/password
+            - name: OIDC_ISSUER
+              value: https://dex.chrismiller.xyz
+            - name: EXPECTED_CLIENT_ID
+              value: chatgpt-vault
+            - name: ALLOWED_EMAILS_FILE
+              value: /etc/personal-mcp/allowed/emails
+            - name: RUST_LOG
+              value: info
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: webdav
+              mountPath: /etc/personal-mcp/webdav
+              readOnly: true
+            - name: allowed-emails
+              mountPath: /etc/personal-mcp/allowed
+              readOnly: true
+          # The first index build walks the whole vault over WebDAV.
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 384Mi
+      volumes:
+        - name: webdav
+          secret:
+            secretName: vault-webdav
+            items:
+              - {key: password, path: password}
+        - name: allowed-emails
+          secret:
+            secretName: allowed-emails
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vault-mcp
+  namespace: personal-mcp
+  labels:
+    app.kubernetes.io/name: vault-mcp
+spec:
+  selector:
+    app.kubernetes.io/name: vault-mcp
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

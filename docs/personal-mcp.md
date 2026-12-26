@@ -59,13 +59,20 @@ Never put these paths on the family `mcp-gateway` Ingress.
 
 ## Image pins
 
-Both images are built by CI in their own repos and pinned here as `:sha-<short>@sha256:…`. A merged upstream bump changes nothing until someone re-pins (CLAUDE.md sharp edge 6).
+Every image is pinned here as `:sha-<short>@sha256:…`. A merged upstream bump changes nothing until someone re-pins (CLAUDE.md sharp edge 6).
 
-| Image | Built by | On |
+| Image | Built by | From |
 |---|---|---|
-| `ghcr.io/christopherjmiller/fastmail-mcp` | `.github/workflows/galaxy-image.yml` | push to `galaxy` |
-| `ghcr.io/christopherjmiller/vault-mcp` | `.github/workflows/image.yml` | push to `main` |
-| `ghcr.io/christopherjmiller/mcp-jwt-auth` (admin gate) | this repo's workflow | — |
+| `ghcr.io/christopherjmiller/fastmail-files-mcp` | this repo, `.github/workflows/fastmail-files-mcp-image.yml` | the fork commit pinned in `images/fastmail-files-mcp/source.sh`; the tag is that commit's short sha |
+| `ghcr.io/christopherjmiller/vault-mcp` | the vault-mcp repo, `.github/workflows/image.yml` | push to `main` |
+| `ghcr.io/christopherjmiller/mcp-jwt-auth` (admin gate) | this repo, `.github/workflows/mcp-jwt-auth.yml` | `images/mcp-jwt-auth/` |
+
+**Why fastmail-mcp is built here:** GHCR denied the fork's workflow token at the manifest push (2026-12-26, under `fastmail-mcp` and `fastmail-mcp-galaxy`). The fork's own `galaxy-image.yml` still tests and smoke-checks every `galaxy` push but publishes nothing.
+
+**To ship a fork change:**
+1. Push to `galaxy` and wait for its checks to pass.
+2. Put the new commit sha in `source.sh` and push. This repo's workflow re-runs the fork's tests on that commit and publishes the image.
+3. Re-pin `cluster/personal-mcp/fastmail-mcp.yaml`, a second commit.
 
 ## Adding another Chris-only server
 

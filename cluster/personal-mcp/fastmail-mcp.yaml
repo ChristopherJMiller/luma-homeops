@@ -1,0 +1,109 @@
+---
+# fastmail-mcp in COMPLEMENT MODE: Fastmail Files over WebDAV, read-only, for
+# ChatGPT at /fastmail/mcp. Source: ChristopherJMiller/fastmail-mcp, branch
+# `galaxy` (Chris's fork of MadLlama25/fastmail-mcp). Runbook: docs/personal-mcp.md.
+#
+# Only the `files` tool group is on: ChatGPT's official Fastmail connector
+# already covers mail, calendars and contacts, so this pod holds no JMAP token.
+# The Obsidian vault is hidden from it (FASTMAIL_WEBDAV_HIDDEN_PATHS) so every
+# vault read and write goes through vault-mcp's safeguards instead.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fastmail-mcp
+  namespace: personal-mcp
+  labels:
+    app.kubernetes.io/name: fastmail-mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fastmail-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fastmail-mcp
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The image runs as the node base image's `node` user (USER 1000:1000).
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: fastmail-mcp
+          # Pinned by digest-bearing tag from .github/workflows/fastmail-files-mcp-image.yml,
+          # which builds the fork commit pinned in images/fastmail-files-mcp/source.sh.
+          image: ghcr.io/christopherjmiller/fastmail-files-mcp:sha-54e4064@sha256:11fd4d5ce9e40068f3c01ff0f6e25b92ac1a03bf86a443351db3ef72867c65d4
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: FASTMAIL_HTTP_ADDR
+              value: ":8080"
+            - name: FASTMAIL_TOOLS
+              value: files
+            - name: FASTMAIL_WEBDAV_URL
+              value: https://myfiles.fastmail.com/
+            - name: FASTMAIL_WEBDAV_HIDDEN_PATHS
+              value: ObsidianVault
+            - name: FASTMAIL_WEBDAV_USERNAME
+              valueFrom:
+                secretKeyRef: {name: fastmail-webdav, key: username}
+            - name: FASTMAIL_WEBDAV_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: fastmail-webdav, key: password}
+            # Its own token check (spec §4.4), behind the edge gate.
+            - name: OIDC_ISSUER
+              value: https://dex.chrismiller.xyz
+            - name: EXPECTED_CLIENT_ID
+              value: chatgpt-files
+            - name: ALLOWED_EMAILS_FILE
+              value: /etc/personal-mcp/allowed/emails
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: allowed-emails
+              mountPath: /etc/personal-mcp/allowed
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 10
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+      volumes:
+        - name: allowed-emails
+          secret:
+            secretName: allowed-emails
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fastmail-mcp
+  namespace: personal-mcp
+  labels:
+    app.kubernetes.io/name: fastmail-mcp
+spec:
+  selector:
+    app.kubernetes.io/name: fastmail-mcp
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
