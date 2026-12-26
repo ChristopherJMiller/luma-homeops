@@ -1,0 +1,25 @@
+---
+# personal-mcp — Chris-only MCP servers (fastmail-mcp, vault-mcp) behind
+# mcp.chrismiller.xyz. Runbook: docs/personal-mcp.md.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: personal-mcp
+  namespace: argo-cd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ChristopherJMiller/luma-homeops.git
+    path: cluster/personal-mcp
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: personal-mcp
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: true
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true

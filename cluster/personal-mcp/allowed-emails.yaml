@@ -1,0 +1,14 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: allowed-emails
+  namespace: personal-mcp
+spec:
+  encryptedData:
+    emails: AgCjcFqLkf78nCPWmsVVnuNVa/PN0h0jIGEE/5UWlw/NWsvfCxZAz5oDo9+t81rpFgEnbnYDSjDnGvDZSJWCPlA/tLnhvg0dArv/dSade1G7ogh1HqMGiYFiO698FMepdznN9Ezy2AgfyLL6Ir6dhcHL3boVd2ODaCRVhFKoAdgm7OhZJHkzC0tNdqbXtIiypZVrxdZoIeDQC01yLopgsfBemT0HB2nQHwGwnlW2f0yrBuNWk2W9HmDJay95Ho1xxAztTVaUJUIa9VeRcf0j3KKA2WeUR3Obbj4rZXSSyHXROCAuNTOteFo3hT9B8mjvKi7xa4Q79p/n36P2GDixUUG2pssPRgiT0yBS7TCGhaciVjbxujNo9shg+lPgextDGQzPzat8LY9Zm/S23bO1bnUqUElvHA2lffqzT190jW90cPcvX4x3byMHhkgpJsnnX4j66/9joOcjKVmEUaDqjo5hgNeoVSkUTPaw/dWnypkXHLvyQOjrflsX/td/THwpzUqwziVgD0NAyKAOZBKXiBGVWH+dPtCR1gA7NgyRv96dcHMWACz47mgz39O0ZyQj0DKd3Us4KsMnslLvY6Mojbq4OeS0OX9GlJoa1J5flKJU68whFL80TWkikflnlVEyD5LHYl8LPRN4HY04GdPUFe96t1Xh4sJ8+A0ZXy1GdcDkyCj2hdp2Pl88mKNyKvDLJtK/QeBxv/ncWZPr5OEpY9McJbZoGuU=
+  template:
+    metadata:
+      name: allowed-emails
+      namespace: personal-mcp
+    type: Opaque

@@ -1,0 +1,24 @@
+---
+# Chris-only MCP servers, reached from ChatGPT through mcp.chrismiller.xyz:
+#   /fastmail/mcp  fastmail-mcp (complement mode): Fastmail Files, read-only,
+#                  with the Obsidian vault hidden
+#   /vault/mcp     vault-mcp: the Obsidian vault, guarded writes
+# Edge: cluster/mcp-gateway (mcp-gateway-admin Ingress) behind
+# cluster/oauth2-proxy/mcp-jwt-auth-admin.yaml. Spec:
+# docs/superpowers/specs/2026-12-26-chatgpt-files-and-vault-design.md.
+# Runbook: docs/personal-mcp.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: personal-mcp
+resources:
+  - namespace.yaml
+  - netpol-ingress-from-gateway.yaml
+  - allowed-emails.yaml
+  - stub.yaml
+# Default-deny, DNS, and egress to the internet on 80/443 only (Fastmail, plus
+# Dex's public issuer for token keys via the WAN /25). Never the cluster, the
+# LAN, the tailnet or the router. Ingress only from the MCP gateway (below).
+components:
+  - ../components/netpol/default-deny
+  - ../components/netpol/allow-dns
+  - ../components/netpol/egress-internet-web

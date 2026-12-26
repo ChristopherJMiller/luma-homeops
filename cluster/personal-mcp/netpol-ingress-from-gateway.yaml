@@ -1,0 +1,22 @@
+---
+# Only the MCP gateway may reach these servers, and only on their HTTP port.
+# Everything else in the cluster (and the LAN) is refused by default-deny. Each
+# server still verifies the bearer token itself, so this is a second fence, not
+# the only one.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-from-mcp-gateway
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mcp-gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mcp-gateway
+      ports:
+        - {protocol: TCP, port: 8080}

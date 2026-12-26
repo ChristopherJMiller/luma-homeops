@@ -216,6 +216,14 @@ repos:
         entry: scripts/mirror-family-list.sh
         pass_filenames: false
         files: ^cluster/(oauth2-proxy/emails-family|gramps/new-user-emails)\.secret\.yaml$
+      # The admin allowlist, mirrored into personal-mcp for fastmail-mcp and
+      # vault-mcp's own token checks (docs/personal-mcp.md). Same behaviour.
+      - id: mirror-admin-list
+        name: mirror the admin allowlist into the personal-mcp namespace
+        language: system
+        entry: scripts/mirror-admin-list.sh
+        pass_filenames: false
+        files: ^cluster/(oauth2-proxy/emails-admin|personal-mcp/allowed-emails)\.secret\.yaml$
       # The grandfathered MCP client ids (0a Task 2): the oauth2-proxy file is the
       # list of record, mirrored into the gramps namespace for gramps-mcp, since
       # a ConfigMap cannot be mounted across namespaces. Same formatter behaviour.
