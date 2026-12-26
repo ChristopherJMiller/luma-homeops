@@ -142,7 +142,7 @@ Rust, using `rmcp` with Streamable HTTP, and a Nix flake plus publish workflow o
 
 **Index.** In memory.
 - A full walk at start, by recursive `PROPFIND Depth: 1`. `infinity` is not assumed.
-- A poll every 60 s compares `getetag`/`getlastmodified`, and fetches only changed `.md` and `.base` files.
+- A poll every 5 min compares `getetag`/`getlastmodified`, and fetches only changed `.md` and `.base` files. (60 s at first. But each poll re-walks every folder at ~2-3 s per Fastmail request, so it walked almost nonstop; changed 2026-12-26.)
 - Parsed: frontmatter properties, wikilinks and embeds (with `|alias` and `#heading`), headings, tags, aliases.
 - Full text is ranked with BM25.
 - At this vault's size, a rebuild takes seconds and uses a few MB.

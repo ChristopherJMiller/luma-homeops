@@ -52,8 +52,13 @@ spec:
               value: ObsidianVault
             - name: VAULT_NAME
               value: ObsidianVault
+            # Each poll re-walks every folder (one PROPFIND each, 77 today) at
+            # ~2-3 s per Fastmail request, so 60 s meant walking almost
+            # nonstop. 5 min matches how often the vault changes on Fastmail
+            # (desktop sync ~12 min, phone 1-5 min); writes re-read the note
+            # before saving, so a stale index cannot cause a lost edit.
             - name: VAULT_POLL_SECS
-              value: "60"
+              value: "300"
             - name: VAULT_WRITES
               value: "false"
             - name: VAULT_WEBDAV_USERNAME
@@ -79,11 +84,12 @@ spec:
             - name: allowed-emails
               mountPath: /etc/personal-mcp/allowed
               readOnly: true
-          # The first index build walks the whole vault over WebDAV.
+          # The first index build walks and fetches the whole vault over WebDAV:
+          # 189 s on 2026-12-26 (493 files). 15 min leaves room to grow.
           startupProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5
-            failureThreshold: 60
+            failureThreshold: 180
           livenessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 20

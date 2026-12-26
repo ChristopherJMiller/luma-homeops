@@ -237,10 +237,10 @@ CI (`.github/workflows/mcp-jwt-auth.yml`) publishes `:sha-<short>` on push to ma
 
 - [x] **Review each worker's diff.** Look at the auth middleware, the path resolver and the write guards above all, then run its tests yourself. Done 2026-12-26. fastmail-mcp: 907/907 pass and the review found nothing. vault-mcp got two fixes (commit 0909539). A multi-audience token was accepted on `azp` alone; `aud` must now name the client. The allowlist kept its last good copy when emptied or unreadable; it now fails closed. After the fixes 79 tests pass. A privacy sweep of the history found no personal identifiers, and the only vault-name matches were generic words.
 - [x] **Push.** Push per C1, wait for CI, record the image digests. `fastmail-files-mcp:sha-54e4064@sha256:11fd4d5c…` (built in this repo) and `vault-mcp:sha-0909539@sha256:24673a4c…` (public repo `ChristopherJMiller/vault-mcp`). Both are public, and both manifests pass a server-side dry run, including the restricted Pod Security check.
-- [ ] **Swap in the real servers.** Replace the whoami stub with the real Deployments, pinned by digest.
+- [x] **Swap in the real servers.** Replace the whoami stub with the real Deployments, pinned by digest. Done 2026-12-26 (02e808a9). Both are Ready with 0 restarts. vault-mcp indexed the real vault in 189 s (493 files, 77 folders, 369 notes, 14 bases, the same as the local run). The poll is now 5 min and the startup budget 15 min.
   - fastmail-mcp: `FASTMAIL_TOOLS=files`, `FASTMAIL_WEBDAV_URL=https://myfiles.fastmail.com/`, `FASTMAIL_WEBDAV_HIDDEN_PATHS=ObsidianVault`, `FASTMAIL_HTTP_ADDR=:8080`.
   - vault-mcp: `VAULT_ROOT=ObsidianVault`, `VAULT_WRITES=false`.
-- [ ] **C2.** Chris pastes the app passwords; run `./sign.sh`; commit; push. Watch the rollout with `safe-rollout`.
+- [x] **C2.** Chris pastes the app passwords; run `./sign.sh`; commit; push. Watch the rollout with `safe-rollout`. **Temporary:** Chris chose to reuse the desktop sync's app password for both Secrets for now, and to create dedicated ones later (docs/personal-mcp.md, "Credentials").
 - [ ] **Verify fastmail-mcp** (spec §8, stage 2): with `mcp-probe` as `chatgpt-files`, a listing has no `ObsidianVault`, and direct access is refused, case variants included.
 - [ ] **Verify vault-mcp** (stage 3): every supported base returns rows matching Obsidian, which Chris spot-checks; `search` and `fetch` work; record whether Fastmail honours `If-Match`.
 - [ ] **C3.** Chris connects both ChatGPT connectors; one read through each works.
