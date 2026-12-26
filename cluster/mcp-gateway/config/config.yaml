@@ -39,3 +39,18 @@ proxy:
       url: http://gramps-mcp.gramps.svc.cluster.local:8000/mcp
     authentication:
       enabled: true
+
+  # Chris-only servers (cluster/personal-mcp, docs/personal-mcp.md). These two
+  # paths sit on the mcp-gateway-admin Ingress, behind the ADMIN gate
+  # (mcp-jwt-auth-admin), not the family gate. Each server also verifies the
+  # token itself.
+  - path: /fastmail/mcp
+    http:
+      url: http://fastmail-mcp.personal-mcp.svc.cluster.local:8080/mcp
+    authentication:
+      enabled: true
+  - path: /vault/mcp
+    http:
+      url: http://vault-mcp.personal-mcp.svc.cluster.local:8080/mcp
+    authentication:
+      enabled: true

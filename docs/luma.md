@@ -55,6 +55,7 @@ Update this table whenever a phase moves.
 
 ## Gates and blockers outside Luma
 
+- **0a must carry two Dex static clients (2026-12-26).** `chatgpt-files` and `chatgpt-vault` (public, PKCE) serve the Chris-only `/fastmail/mcp` and `/vault/mcp` (`docs/personal-mcp.md`), behind their own admin gate, `mcp-jwt-auth-admin`. 0a's Dex upgrade and consent work must keep both clients. Its facade must also never mint a client id equal to either one: the admin gate matches exact ids.
 - **Ceph / node `middle` (2026-10-18).**
   - PG 1.c had a bad replica on osd.6. It was repaired 2026-10-19 01:16→01:53 UTC (evening of 10-18 Pacific) with
     Chris's approval: 0 inconsistents, health back to the usual WARN.

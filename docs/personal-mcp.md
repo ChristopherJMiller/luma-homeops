@@ -1,0 +1,86 @@
+# personal-mcp: Chris's Fastmail Files and Obsidian vault for ChatGPT
+
+Two MCP servers that only Chris can use, published on `mcp.chrismiller.xyz` next to the family Gramps endpoint, but behind a different gate.
+
+| Path | Server | Reaches | Writes |
+|---|---|---|---|
+| `/fastmail/mcp` | **fastmail-mcp** in complement mode: Chris's fork of `MadLlama25/fastmail-mcp`, branch `galaxy` | Fastmail Files over WebDAV, minus the hidden `ObsidianVault` folder | none (read-only) |
+| `/vault/mcp` | **vault-mcp**, [`ChristopherJMiller/vault-mcp`](https://github.com/ChristopherJMiller/vault-mcp) | `ObsidianVault` only, as notes, links and Bases rather than files | guarded, off until `VAULT_WRITES=true` |
+
+- **Namespace and app:** namespace `personal-mcp`, Argo app `personal-mcp`, manifests in `cluster/personal-mcp/`.
+- **Why it is built this way:** `docs/superpowers/specs/2026-12-26-chatgpt-files-and-vault-design.md`.
+- **Build order:** `docs/superpowers/plans/2026-12-26-chatgpt-files-and-vault.md`.
+
+## Who gets in, in layers
+
+1. **Dex clients.** Each ChatGPT connector signs in with its own fixed client, `chatgpt-files` and `chatgpt-vault`, defined in `cluster/dex/config.secret.yaml`. In ChatGPT they are entered as a "user-defined OAuth client". There is no dynamic registration, and `/oauth/register` stays blocked (Luma 0a).
+   - **No `mcp-` prefix,** so the family gate never admits their tokens on `/gramps/mcp`.
+2. **`mcp-jwt-auth-admin`** (`cluster/oauth2-proxy/mcp-jwt-auth-admin.yaml`) is a forward-auth gate on the `mcp-gateway-admin` Ingress.
+   - **Admin list:** the email must be on it (`oauth2-proxy-admin-emails`, one address).
+   - **One client per path:** `RESOURCE_CLIENTS`. A token for one path does not open the other, and the family gate's clients open neither.
+   - **`trustForwardHeader` stays false.**
+3. **The gateway** checks the Dex signature and proxies.
+4. **Each server checks the token again itself:** issuer, expiry, its own client id, and the email against `allowed-emails`. That Secret is generated from the admin list by `scripts/mirror-admin-list.sh` (pre-commit). No bypass flag exists.
+5. **NetworkPolicy:** ingress only from the gateway pods, and egress only DNS plus internet 80/443.
+
+Never put these paths on the family `mcp-gateway` Ingress.
+
+## Credentials
+
+- **One Fastmail app password per server,** each with Files (WebDAV) scope: `galaxy fastmail-mcp` and `galaxy vault-mcp`. They live in `cluster/personal-mcp/{fastmail,vault}-webdav.secret.yaml` (keys `username`, `password`).
+- **Scope:** Fastmail cannot narrow a Files password to one folder, so both can reach all of Files. The vault is hidden from fastmail-mcp by configuration (below), not by the credential.
+- There is no JMAP (mail) token in this namespace.
+
+## Revoke or switch off
+
+| To stop | Do |
+|---|---|
+| everything, now | remove the paths from the `mcp-gateway-admin` Ingress, or scale the Deployment to 0 (S2 incident exception, then revert through git) |
+| a server's Fastmail access | revoke its app password in Fastmail (Settings → Privacy & Security → App passwords) |
+| a ChatGPT connector | delete its Dex static client, then `kubectl -n dex rollout restart deploy/dex` (Dex reads config at startup only) |
+
+## The hidden-path rule (fastmail-mcp)
+
+`FASTMAIL_WEBDAV_HIDDEN_PATHS=ObsidianVault`. Listings omit the folder, walks skip it, and direct access answers "This path is not available through this connector." Matching ignores case and percent-encoding. The rule exists so that every vault read and write goes through vault-mcp's safeguards. To expose another folder to vault-mcp only, add it here as well.
+
+## vault-mcp writes
+
+**Off by default.** Turning them on (`VAULT_WRITES=true` in `cluster/personal-mcp/vault-mcp.yaml`) requires two things first:
+1. **The desktop sync can see same-size edits** on rowlett, meloetta and celebi. That means `vendor = fastmail` and no `--size-only` (spec §6, plan stage 4).
+2. **The phone's Remotely Save** syncs on startup, every 1–5 min and when a file is opened, with conflict rule **keep newer** (spec §5.4.8).
+
+**Safeguards:**
+- **Stale edits:** every edit carries the version it read, and is refused if the note changed since.
+- **Trash copies:** the prior version is copied to `.trash/vault-mcp/` before an overwrite, and pruned after 30 days.
+- **Confinement:** only `.md` files can be written, never `.obsidian/` or `.base` files.
+- **Code:** content that would run on Chris's devices (`dataviewjs`, Templater, `<script`) is refused.
+
+**Known gap:** if a note is edited on the phone and through ChatGPT between two phone syncs, Remotely Save keeps one side and drops the other without a copy. vault-mcp cannot see unsynced phone edits. Each write result shows the note's last-modified time to make that visible.
+
+## Image pins
+
+Both images are built by CI in their own repos and pinned here as `:sha-<short>@sha256:…`. A merged upstream bump changes nothing until someone re-pins (CLAUDE.md sharp edge 6).
+
+| Image | Built by | On |
+|---|---|---|
+| `ghcr.io/christopherjmiller/fastmail-mcp` | `.github/workflows/galaxy-image.yml` | push to `galaxy` |
+| `ghcr.io/christopherjmiller/vault-mcp` | `.github/workflows/image.yml` | push to `main` |
+| `ghcr.io/christopherjmiller/mcp-jwt-auth` (admin gate) | this repo's workflow | — |
+
+## Adding another Chris-only server
+
+You need all of the following, and the admin gate refuses to start if a path lacks its client:
+1. a Dex static client, without the `mcp-` prefix;
+2. a `MCP_RESOURCES` and `RESOURCE_CLIENTS` entry in `mcp-jwt-auth-admin.yaml`;
+3. a gateway `proxy` entry;
+4. a path on `mcp-gateway-admin`;
+5. a Deployment in `personal-mcp`, which checks the token itself.
+
+## Troubleshooting
+
+| Symptom | Look at |
+|---|---|
+| ChatGPT: "couldn't connect" | `curl -si https://mcp.chrismiller.xyz/vault/mcp` should be 401 naming `/.well-known/oauth-protected-resource/vault/mcp`; then the admin gate's logs (`kubectl -n oauth2-proxy logs deploy/mcp-jwt-auth-admin`), which name the denying client id, never the token or the email |
+| 403 after signing in | signed in with an account that is not on the admin list |
+| 401 `not this resource's client` | the connector is using the other path's client id |
+| server 401 after the gate allowed it | the server's own check: `EXPECTED_CLIENT_ID`, or `allowed-emails` out of date (re-run the mirror hook, `./sign.sh`) |

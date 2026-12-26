@@ -126,6 +126,51 @@ spec:
                 port:
                   number: 9000
 ---
+# THE CHRIS-ONLY MCP CALLS: gated by mcp-jwt-auth-admin, NOT the family gate.
+#
+# The family Ingress above admits anyone on the family list, holding a token
+# from any facade client. These paths reach Chris's Fastmail Files and Obsidian
+# vault (cluster/personal-mcp), so they get their own Ingress whose only
+# middleware is the admin gate:
+#
+#   mcp-jwt-auth-admin   is this Chris (admin list), with the one Dex client
+#                        this path's ChatGPT connector uses?
+#   the gateway          is the token signed by Dex?
+#   each server          checks the token again itself (defence in depth)
+#
+# Never move these paths onto the family Ingress, and never add a second
+# middleware here that could short-circuit the gate. Adding a path means a
+# line here, a gateway proxy entry, an admin-gate RESOURCE_CLIENTS entry and a
+# Dex client: docs/personal-mcp.md.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mcp-gateway-admin
+  namespace: mcp-gateway
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: >-
+      oauth2-proxy-mcp-jwt-auth-admin@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: mcp.chrismiller.xyz
+      http:
+        paths:
+          - path: /fastmail/mcp
+            pathType: Prefix
+            backend:
+              service:
+                name: mcp-gateway
+                port:
+                  number: 9000
+          - path: /vault/mcp
+            pathType: Prefix
+            backend:
+              service:
+                name: mcp-gateway
+                port:
+                  number: 9000
+---
 # THE OAUTH BOOTSTRAP — ungated, necessarily. A client reaches these BEFORE it can
 # possibly hold a token: it reads the metadata to find the authorization server,
 # registers itself, and only then obtains one. Gating them made the endpoint safe

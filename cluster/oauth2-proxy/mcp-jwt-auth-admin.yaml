@@ -1,0 +1,135 @@
+---
+# The ADMIN gate for Chris-only MCP servers: /fastmail/mcp and /vault/mcp on
+# mcp.chrismiller.xyz (cluster/personal-mcp, runbook docs/personal-mcp.md).
+# Same image as mcp-jwt-auth.yaml, run in its second mode.
+#
+# Two differences from the family gate, both deliberate:
+#
+#   who     the ADMIN list (oauth2-proxy-admin-emails, the same Secret the
+#           oauth2-proxy admin tier reads), not the family list.
+#   which   RESOURCE_CLIENTS: each path admits exactly one Dex client, the fixed
+#           client its ChatGPT connector signs in with (cluster/dex). No `mcp-`
+#           prefix rule and no grandfathering, so the family gate's clients,
+#           including Chris's own Gramps connector, open neither path, and a
+#           token for one path does not open the other.
+#
+# The two client ids deliberately lack the `mcp-` prefix, so the family gate
+# never admits them on /gramps/mcp either.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-jwt-auth-admin
+  namespace: oauth2-proxy
+  labels:
+    app.kubernetes.io/name: mcp-jwt-auth-admin
+spec:
+  # One user; a drain costs a minute of ChatGPT file access, not family data.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mcp-jwt-auth-admin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mcp-jwt-auth-admin
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp-jwt-auth
+          # Pinned by digest-bearing tag from .github/workflows/mcp-jwt-auth.yml.
+          # Needs RESOURCE_CLIENTS support (commit 0e0645e9 or later). The family
+          # gate (mcp-jwt-auth.yaml) may stay on an older pin: its mode is unchanged.
+          image: ghcr.io/christopherjmiller/mcp-jwt-auth:sha-1d52547@sha256:c39f0e16a2b9115c2ece108d999d21885fe15ae4f6b223a31248b8fcfc9e183f
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: OIDC_ISSUER
+              value: https://dex.chrismiller.xyz
+            - name: EMAILS_FILE
+              value: /etc/mcp-jwt-auth/emails
+            - name: ADDR
+              value: :4181
+            - name: PUBLIC_BASE_URL
+              value: https://mcp.chrismiller.xyz
+            - name: MCP_RESOURCES
+              value: /fastmail/mcp,/vault/mcp
+            # Adding a path means a line here, an MCP_RESOURCES entry, a Dex
+            # client and a path on the mcp-gateway-admin Ingress. Startup fails
+            # if any resource lacks a client.
+            - name: RESOURCE_CLIENTS
+              value: /fastmail/mcp=chatgpt-files,/vault/mcp=chatgpt-vault
+          ports:
+            - name: http
+              containerPort: 4181
+          volumeMounts:
+            - name: emails
+              mountPath: /etc/mcp-jwt-auth
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      volumes:
+        - name: emails
+          secret:
+            secretName: oauth2-proxy-admin-emails
+            items:
+              - key: emails
+                path: emails
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-jwt-auth-admin
+  namespace: oauth2-proxy
+  labels:
+    app.kubernetes.io/name: mcp-jwt-auth-admin
+spec:
+  selector:
+    app.kubernetes.io/name: mcp-jwt-auth-admin
+  ports:
+    - name: http
+      port: 4181
+      targetPort: http
+---
+# trustForwardHeader is FALSE here, unlike the family middleware, and must stay
+# so. This gate decides which client is accepted from X-Forwarded-Uri. With
+# trust off, Traefik always writes that header from the request it actually
+# routed. With trust on, it passes along an incoming X-Forwarded-Uri instead.
+# Today the entrypoint strips those from every client (no forwardedHeaders
+# trustedIPs in cluster/traefik), so it would still be safe, but only until
+# someone trusts the router or a proxy there. Off keeps this gate independent
+# of that setting. (On the family gate the header only picks the 401's
+# metadata URL, so trust there is harmless.)
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: mcp-jwt-auth-admin
+  namespace: oauth2-proxy
+spec:
+  forwardAuth:
+    address: http://mcp-jwt-auth-admin.oauth2-proxy.svc.cluster.local:4181/auth
+    trustForwardHeader: false
+    authResponseHeaders:
+      - X-Auth-Request-Email
