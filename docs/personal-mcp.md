@@ -30,13 +30,17 @@ Never put these paths on the family `mcp-gateway` Ingress.
 - **One Fastmail app password per server,** each with Files (WebDAV) scope: `galaxy fastmail-mcp` and `galaxy vault-mcp`. They live in `cluster/personal-mcp/{fastmail,vault}-webdav.secret.yaml` (keys `username`, `password`).
 - **Scope:** Fastmail cannot narrow a Files password to one folder, so both can reach all of Files. The vault is hidden from fastmail-mcp by configuration (below), not by the credential.
 - There is no JMAP (mail) token in this namespace.
+- **Temporary, since 2026-12-26:** both Secrets hold the **desktop sync's** app password (the one in `~/.config/rclone/rclone.conf`), reused until Chris creates the two dedicated ones. While that lasts:
+  - Revoking it in Fastmail also stops the desktop sync, so to cut off ChatGPT use the Ingress or scale-to-0 lever instead.
+  - Rotating the desktop password breaks both servers.
+  - To replace it: paste the new password into the `.secret.yaml`, `rm` its sealed sibling, run `./sign.sh`, commit, then restart the Deployment (the password is read at start).
 
 ## Revoke or switch off
 
 | To stop | Do |
 |---|---|
 | everything, now | remove the paths from the `mcp-gateway-admin` Ingress, or scale the Deployment to 0 (S2 incident exception, then revert through git) |
-| a server's Fastmail access | revoke its app password in Fastmail (Settings → Privacy & Security → App passwords) |
+| a server's Fastmail access | revoke its app password in Fastmail (Settings → Privacy & Security → App passwords). **Not while the temporary shared password is in use** (Credentials, above): that would stop the desktop sync too |
 | a ChatGPT connector | delete its Dex static client, then `kubectl -n dex rollout restart deploy/dex` (Dex reads config at startup only) |
 
 ## The hidden-path rule (fastmail-mcp)
