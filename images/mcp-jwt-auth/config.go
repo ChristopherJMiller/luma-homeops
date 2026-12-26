@@ -15,6 +15,11 @@ type config struct {
 	// Grandfathered are client ids made before the facade, admitted without
 	// the prefix. Source of record: cluster/oauth2-proxy/mcp-grandfathered-clients.txt.
 	Grandfathered map[string]struct{}
+	// ResourceClients, when set (RESOURCE_CLIENTS), binds each resource to
+	// exactly one client id and replaces the prefix and grandfather rules: a
+	// token opens a resource only if it was minted for that resource's client.
+	// The admin gate (mcp-jwt-auth-admin) runs this way; the family gate does not.
+	ResourceClients map[string]string
 }
 
 // loadConfig reads the environment through lookup and the grandfathered-clients
@@ -69,13 +74,64 @@ func loadConfig(lookup func(string) (string, bool), readFile func(string) ([]byt
 		c.ClientPrefix = strings.TrimSpace(v)
 	}
 
+	// Set but empty would silently fall back to the prefix rule: refuse.
+	if v, ok := lookup("RESOURCE_CLIENTS"); ok {
+		rc, err := parseResourceClients(v, c.Resources)
+		if err != nil {
+			return config{}, err
+		}
+		c.ResourceClients = rc
+	}
+
 	// An unreadable file grandfathers nobody, which fails closed: those
-	// clients get a 401 and re-register through the facade.
+	// clients get a 401 and re-register through the facade. Not read at all
+	// in resource-client mode, where grandfathering does not apply.
 	c.Grandfathered = map[string]struct{}{}
+	if c.ResourceClients != nil {
+		return c, nil
+	}
 	if data, err := readFile(c.GrandfatheredFile); err != nil {
 		slog.Error("could not read grandfathered clients; grandfathering none", "path", c.GrandfatheredFile, "err", err)
 	} else {
 		c.Grandfathered = parseList(string(data), false)
 	}
 	return c, nil
+}
+
+// parseResourceClients reads RESOURCE_CLIENTS, "path=clientid" pairs separated
+// by commas. Every pair must name a configured resource, and every configured
+// resource must get exactly one client, so no resource is left on the old rule.
+func parseResourceClients(v string, resources []string) (map[string]string, error) {
+	known := map[string]bool{}
+	for _, r := range resources {
+		known[r] = true
+	}
+	out := map[string]string{}
+	for _, pair := range strings.Split(v, ",") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+		path, client, ok := strings.Cut(pair, "=")
+		path, client = strings.TrimSpace(path), strings.TrimSpace(client)
+		if !ok || path == "" || client == "" {
+			return nil, fmt.Errorf("RESOURCE_CLIENTS entry %q is not path=clientid", pair)
+		}
+		if !known[path] {
+			return nil, fmt.Errorf("RESOURCE_CLIENTS names %q, which is not in MCP_RESOURCES", path)
+		}
+		if _, dup := out[path]; dup {
+			return nil, fmt.Errorf("RESOURCE_CLIENTS names %q twice", path)
+		}
+		out[path] = client
+	}
+	if len(out) == 0 {
+		return nil, errors.New("RESOURCE_CLIENTS is set but names no resource")
+	}
+	for _, r := range resources {
+		if _, ok := out[r]; !ok {
+			return nil, fmt.Errorf("RESOURCE_CLIENTS gives no client for %q", r)
+		}
+	}
+	return out, nil
 }

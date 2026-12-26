@@ -42,6 +42,67 @@ func prefixChecker(c config) facadeChecker {
 	}
 }
 
+// forwardedURIKey carries the request's X-Forwarded-Uri to the checker. The
+// handler always sets it; only resourceClientChecker reads it, so the family
+// gate's prefix rule is unaffected.
+type forwardedURIKey struct{}
+
+// resourceClientChecker admits exactly one client per resource, the one
+// RESOURCE_CLIENTS names for the resource the request is for. A request that
+// is for no configured resource, or whose path is not in clean form, is
+// refused: Traefik routed it by path, so the path this check reads must be
+// the same one the router and the gateway act on, with nothing to normalise.
+func resourceClientChecker(c config) facadeChecker {
+	return func(ctx context.Context, id string) (bool, string) {
+		uri, _ := ctx.Value(forwardedURIKey{}).(string)
+		if !cleanRequestPath(uri) {
+			return false, "request path is not in clean form"
+		}
+		r, ok := c.resourceFor(uri)
+		if !ok {
+			return false, "request is for no configured resource"
+		}
+		if id != c.ResourceClients[r] {
+			return false, "not this resource's client"
+		}
+		return true, "resource client"
+	}
+}
+
+// cleanRequestPath rejects the spellings that could make one path look like
+// two resources: dot segments, empty segments, and encoded dots, slashes or
+// backslashes. The query is not examined.
+func cleanRequestPath(uri string) bool {
+	p := uri
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = p[:i]
+	}
+	if !strings.HasPrefix(p, "/") || strings.Contains(p, "//") || strings.Contains(p, `\`) {
+		return false
+	}
+	lower := strings.ToLower(p)
+	for _, bad := range []string{"%2e", "%2f", "%5c"} {
+		if strings.Contains(lower, bad) {
+			return false
+		}
+	}
+	for _, seg := range strings.Split(p[1:], "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// checkerFor picks the rule the configuration asks for: exact per-resource
+// clients when RESOURCE_CLIENTS is set, the facade prefix rule otherwise.
+func checkerFor(c config) facadeChecker {
+	if c.ResourceClients != nil {
+		return resourceClientChecker(c)
+	}
+	return prefixChecker(c)
+}
+
 // clientIDOf mirrors Dex's GetClientID: a single audience is the client; with
 // several, azp names the one that asked and must be present.
 func clientIDOf(aud []string, azp string) (string, bool) {
@@ -155,7 +216,8 @@ func challenge(cfg config, forwardedURI string, err error) (status int, wwwAuthe
 // returns to the client as is. X-Forwarded-Uri only picks the resource.
 func newAuthHandler(cfg config, v *oidc.IDTokenVerifier, check facadeChecker, list *allowlist, log *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		who, err := authorizeBearer(r.Context(), v, check, list, r.Header.Get("Authorization"))
+		ctx := context.WithValue(r.Context(), forwardedURIKey{}, r.Header.Get("X-Forwarded-Uri"))
+		who, err := authorizeBearer(ctx, v, check, list, r.Header.Get("Authorization"))
 		if err != nil {
 			status, h := challenge(cfg, r.Header.Get("X-Forwarded-Uri"), err)
 			log.Info("denied", "status", status, "reason", err.Error(), "client_id", who.ClientID)

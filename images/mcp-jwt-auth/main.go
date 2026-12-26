@@ -17,6 +17,11 @@
 // (the `mcp-` prefix) or one of the grandfathered ids. A token Dex issued to
 // another of our clients (Immich, oauth2-proxy) is refused. Unauthenticated 401s
 // name the resource metadata, so MCP clients can discover how to sign in.
+//
+// A second mode serves the admin gate (mcp-jwt-auth-admin): with RESOURCE_CLIENTS
+// set, each resource admits exactly one client id, chosen by X-Forwarded-Uri, and
+// the prefix and grandfather rules are off. A token minted for one resource's
+// client does not open another, and the family gate's facade clients open none.
 package main
 
 import (
@@ -72,11 +77,11 @@ func main() {
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.Handle("/auth", newAuthHandler(cfg, verifier, prefixChecker(cfg), list, log))
+	mux.Handle("/auth", newAuthHandler(cfg, verifier, checkerFor(cfg), list, log))
 
 	log.Info("listening", "addr", cfg.Addr, "issuer", cfg.Issuer, "public_base_url", cfg.PublicBaseURL,
 		"resources", strings.Join(cfg.Resources, ","), "client_prefix", cfg.ClientPrefix,
-		"grandfathered", len(cfg.Grandfathered))
+		"grandfathered", len(cfg.Grandfathered), "resource_clients", len(cfg.ResourceClients))
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           mux,
