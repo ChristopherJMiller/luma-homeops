@@ -94,8 +94,12 @@ spec, they win.
 - Dex **sessions are enabled** (`DEX_SESSIONS_ENABLED`), so consent is
   remembered.
 - The DCR client "ChatGPT" (`7QITXD4SBM…`) is Chris's. It stays
-  grandfathered and reconnects through the facade. The cluster holds no Dex
-  refresh tokens today.
+  grandfathered and reconnects through the facade.
+- **Dex refresh tokens (as of 2026-12-27).** Dex holds two:
+  - `chatgpt-files`, the personal-mcp Files connector (`docs/personal-mcp.md`), from 2026-12-27.
+  - "Claude Code (gramps)" (`M4HNWEXI6E…`, Chris's), from 2026-12-23.
+
+  With no `expiry:` block, access tokens last 24 h and refresh tokens never expire (they rotate on use). 0a's expiry settings will apply to them. `chatgpt-vault` gets one the same way when it first refreshes.
 
 **Renovate PRs #2692 (Dex v2.46.1) and #2693 (oauth2-proxy v7.15.6).** **Do
 not merge either until 0a is done**: 0a Task 4 does Dex by hand. The grouped

@@ -243,7 +243,7 @@ CI (`.github/workflows/mcp-jwt-auth.yml`) publishes `:sha-<short>` on push to ma
 - [x] **C2.** Chris pastes the app passwords; run `./sign.sh`; commit; push. Watch the rollout with `safe-rollout`. **Temporary:** Chris chose to reuse the desktop sync's app password for both Secrets for now, and to create dedicated ones later (docs/personal-mcp.md, "Credentials").
 - [ ] **Verify fastmail-mcp** (spec §8, stage 2): with `mcp-probe` as `chatgpt-files`, a listing has no `ObsidianVault`, and direct access is refused, case variants included.
 - [ ] **Verify vault-mcp** (stage 3): every supported base returns rows matching Obsidian, which Chris spot-checks; `search` and `fetch` work; record whether Fastmail honours `If-Match`.
-- [ ] **C3.** Chris connects both ChatGPT connectors; one read through each works.
+- [ ] **C3.** Chris connects both ChatGPT connectors; one read through each works. **Connected 2026-12-27:** both connectors sign in. The admin gate admits `chatgpt-files` only on `/fastmail/mcp` and `chatgpt-vault` only on `/vault/mcp`, and both servers answer 200. Two lessons, now in the runbook: ChatGPT needs token endpoint auth method `none`, and its callback is per account (`https://chatgpt.com/connector/oauth/G_DaC-OGWUOC`, now on both Dex clients). Still open: one real read through each.
 
 ## Stage 4: sync vendor switch (W1, Chris's hosts)
 
