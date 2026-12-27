@@ -3,9 +3,16 @@
 # as notes, links and Bases, for ChatGPT at /vault/mcp. Source:
 # ChristopherJMiller/vault-mcp. Runbook: docs/personal-mcp.md.
 #
-# VAULT_WRITES stays "false" until the desktop sync sees same-size edits on all
-# three hosts and the phone's Remotely Save settings are checked (spec §6,
-# §5.4.8). One replica: the index is in memory and rebuilt at start.
+# VAULT_WRITES is ON since 2026-12-27, by Chris's call, BEFORE the gates the
+# spec set for it (spec §6, §5.4.8). Known risks until the desktop sync fix
+# (plan stage 4) lands on all three hosts:
+#   - a ChatGPT edit that leaves the note the same size (a property value
+#     swapped for one of equal length) is not seen by the size-only desktop
+#     sync, and the next desktop edit to that note overwrites it;
+#   - a note edited on the phone and through ChatGPT between two phone syncs
+#     keeps only one side (Remotely Save, keep newer).
+# Every overwrite leaves the prior version in .trash/vault-mcp/ (30 days).
+# One replica: the index is in memory and rebuilt at start.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -60,7 +67,7 @@ spec:
             - name: VAULT_POLL_SECS
               value: "300"
             - name: VAULT_WRITES
-              value: "false"
+              value: "true"
             - name: VAULT_WEBDAV_USERNAME
               valueFrom:
                 secretKeyRef: {name: vault-webdav, key: username}

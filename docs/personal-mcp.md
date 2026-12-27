@@ -65,9 +65,11 @@ Learned 2026-12-26:
 
 ## vault-mcp writes
 
-**Off by default.** Turning them on (`VAULT_WRITES=true` in `cluster/personal-mcp/vault-mcp.yaml`) requires two things first:
-1. **The desktop sync can see same-size edits** on rowlett, meloetta and celebi. That means `vendor = fastmail` and no `--size-only` (spec §6, plan stage 4).
-2. **The phone's Remotely Save** syncs on startup, every 1–5 min and when a file is opened, with conflict rule **keep newer** (spec §5.4.8).
+**On since 2026-12-27** (`VAULT_WRITES=true` in `cluster/personal-mcp/vault-mcp.yaml`), by Chris's call, before the two gates the spec set:
+1. **The desktop sync can see same-size edits** on rowlett, meloetta and celebi. That means `vendor = fastmail` and no `--size-only` (spec §6, plan stage 4). **Not done yet.** Until it is, a ChatGPT edit that leaves a note the same size is invisible to the desktops, and the next desktop edit of that note overwrites it. Creating notes and appending are not affected (they always change size or add a file).
+2. **The phone's Remotely Save** syncs on startup, every 1–5 min and when a file is opened, with conflict rule **keep newer** (spec §5.4.8). **Not confirmed yet.**
+
+To switch writes off again: set `VAULT_WRITES` back to `"false"`, commit, push (the write tools disappear from ChatGPT's list).
 
 **Safeguards:**
 - **Stale edits:** every edit carries the version it read, and is refused if the note changed since.

@@ -258,8 +258,8 @@ A separate nixos-configs PR. Where `rclone.conf` comes from is found out first.
 
 ## Stage 5: vault writes on
 
-- [ ] **Gates:** stage 4 is done on all three hosts, and C5 confirms the phone settings.
-- [ ] **Turn on.** Set `VAULT_WRITES=true`; commit; push.
+- [ ] **Gates:** stage 4 is done on all three hosts, and C5 confirms the phone settings. **Waived by Chris on 2026-12-27** ("they need it to be useful"). Writes went on before both gates; the risks are recorded in the manifest and the runbook. Stage 4 is still to be done with Chris.
+- [x] **Turn on.** Set `VAULT_WRITES=true`; commit; push. (2026-12-27)
 - [ ] **Verify** (spec §8, stage 5): an edit made in ChatGPT appears on meloetta and the phone; a stale write is refused; a trash copy exists.
 
 ## Stage 6: upstream
