@@ -6,4 +6,4 @@
 # manual commit (CLAUDE.md sharp edge 6). Read by
 # .github/workflows/fastmail-files-mcp-image.yml.
 FASTMAIL_MCP_REPO=ChristopherJMiller/fastmail-mcp
-FASTMAIL_MCP_REF=54e4064b5544276b1dcebbded4370cba4315f305
+FASTMAIL_MCP_REF=ba449a379a9e402e008b90034e3bb262de90b6c8
