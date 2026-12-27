@@ -4,8 +4,8 @@ Two MCP servers that only Chris can use, published on `mcp.chrismiller.xyz` next
 
 | Path | Server | Reaches | Writes |
 |---|---|---|---|
-| `/fastmail/mcp` | **fastmail-mcp** in complement mode: Chris's fork of `MadLlama25/fastmail-mcp`, branch `galaxy` | Fastmail Files over WebDAV, minus the hidden `ObsidianVault` folder | none (read-only) |
-| `/vault/mcp` | **vault-mcp**, [`ChristopherJMiller/vault-mcp`](https://github.com/ChristopherJMiller/vault-mcp) | `ObsidianVault` only, as notes, links and Bases rather than files | guarded, off until `VAULT_WRITES=true` |
+| `/fastmail/mcp` | **fastmail-mcp** in complement mode: Chris's fork of `MadLlama25/fastmail-mcp`, branch `galaxy` | Fastmail Files over WebDAV, minus the hidden `ObsidianVault` folder, plus PDF text | create, folders, move, overwrite (current etag required), delete into `Trash/fastmail-mcp/` (never an HTTP DELETE) |
+| `/vault/mcp` | **vault-mcp**, [`ChristopherJMiller/vault-mcp`](https://github.com/ChristopherJMiller/vault-mcp) | `ObsidianVault` only, as notes, links and Bases rather than files | guarded; on since 2026-12-27 (see "vault-mcp writes") |
 
 - **Namespace and app:** namespace `personal-mcp`, Argo app `personal-mcp`, manifests in `cluster/personal-mcp/`.
 - **Why it is built this way:** `docs/superpowers/specs/2026-12-26-chatgpt-files-and-vault-design.md`.

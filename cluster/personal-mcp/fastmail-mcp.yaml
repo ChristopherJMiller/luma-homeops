@@ -1,9 +1,15 @@
 ---
-# fastmail-mcp in COMPLEMENT MODE: Fastmail Files over WebDAV, read-only, for
-# ChatGPT at /fastmail/mcp. Source: ChristopherJMiller/fastmail-mcp, branch
+# fastmail-mcp in COMPLEMENT MODE: Fastmail Files over WebDAV, read and write,
+# for ChatGPT at /fastmail/mcp. Source: ChristopherJMiller/fastmail-mcp, branch
 # `galaxy` (Chris's fork of MadLlama25/fastmail-mcp). Runbook: docs/personal-mcp.md.
 #
-# Only the `files` tool group is on: ChatGPT's official Fastmail connector
+# Writes (`files-write`, on since 2026-12-27): create, folders, move, overwrite
+# (only with the file's current etag) and delete, which MOVES into
+# Trash/fastmail-mcp/<timestamp>/ and never sends an HTTP DELETE; empty that
+# folder by hand. Until the desktop sync fix (plan stage 4), an overwrite that
+# keeps a file's size can be lost to the next desktop edit of it.
+#
+# Only the `files` groups are on: ChatGPT's official Fastmail connector
 # already covers mail, calendars and contacts, so this pod holds no JMAP token.
 # The Obsidian vault is hidden from it (FASTMAIL_WEBDAV_HIDDEN_PATHS) so every
 # vault read and write goes through vault-mcp's safeguards instead.
@@ -36,7 +42,7 @@ spec:
         - name: fastmail-mcp
           # Pinned by digest-bearing tag from .github/workflows/fastmail-files-mcp-image.yml,
           # which builds the fork commit pinned in images/fastmail-files-mcp/source.sh.
-          image: ghcr.io/christopherjmiller/fastmail-files-mcp:sha-54e4064@sha256:11fd4d5ce9e40068f3c01ff0f6e25b92ac1a03bf86a443351db3ef72867c65d4
+          image: ghcr.io/christopherjmiller/fastmail-files-mcp:sha-ba449a3@sha256:b96ff64b8fa6a87b16b25d22919067ec7164568038c2c43940943395bfd4717b
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -46,7 +52,7 @@ spec:
             - name: FASTMAIL_HTTP_ADDR
               value: ":8080"
             - name: FASTMAIL_TOOLS
-              value: files
+              value: files,files-write
             - name: FASTMAIL_WEBDAV_URL
               value: https://myfiles.fastmail.com/
             - name: FASTMAIL_WEBDAV_HIDDEN_PATHS
@@ -84,7 +90,9 @@ spec:
               cpu: 10m
               memory: 64Mi
             limits:
-              memory: 256Mi
+              # PDF text extraction runs in a worker thread (160 MB heap cap)
+              # on files up to FASTMAIL_PDF_MAX_BYTES (25 MiB default).
+              memory: 512Mi
       volumes:
         - name: allowed-emails
           secret:
