@@ -25,6 +25,22 @@ Two MCP servers that only Chris can use, published on `mcp.chrismiller.xyz` next
 
 Never put these paths on the family `mcp-gateway` Ingress.
 
+## Connecting ChatGPT
+
+In ChatGPT (web, Developer mode), create one connector per server:
+
+| Field | Files | Vault |
+|---|---|---|
+| MCP server URL | `https://mcp.chrismiller.xyz/fastmail/mcp` | `https://mcp.chrismiller.xyz/vault/mcp` |
+| Authentication | OAuth, user-defined client | OAuth, user-defined client |
+| Client ID | `chatgpt-files` | `chatgpt-vault` |
+| Client secret | empty | empty |
+| Token endpoint auth method | **`none`** | **`none`** |
+
+Learned 2026-12-26:
+- **Token endpoint auth method must be `none`.** The metadata only advertises `client_secret_basic`/`client_secret_post` (Dex does not list `none`), and with an empty secret ChatGPT then rejects the form with "Some app settings were rejected".
+- **ChatGPT's callback is per account, not per connector:** `https://chatgpt.com/connector/oauth/G_DaC-OGWUOC`, the same one the Gramps DCR client registered. Both static clients list it. Dex matches redirect URIs exactly (no wildcards). If ChatGPT ever sends a different one, the sign-in ends on "Unregistered redirect_uri (…)": add that exact URI to both clients in `cluster/dex/config.secret.yaml`, reseal, and restart Dex.
+
 ## Credentials
 
 - **One Fastmail app password per server,** each with Files (WebDAV) scope: `galaxy fastmail-mcp` and `galaxy vault-mcp`. They live in `cluster/personal-mcp/{fastmail,vault}-webdav.secret.yaml` (keys `username`, `password`).
