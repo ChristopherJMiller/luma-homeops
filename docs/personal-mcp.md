@@ -6,7 +6,7 @@ Three MCP servers that only Chris can use, published on `mcp.chrismiller.xyz` ne
 |---|---|---|---|
 | `/fastmail/mcp` | **fastmail-mcp** in complement mode: Chris's fork of `MadLlama25/fastmail-mcp`, branch `galaxy` | Fastmail Files over WebDAV, minus the hidden `ObsidianVault` folder, plus PDF text | create, folders, move, overwrite (current etag required), delete into `Trash/fastmail-mcp/` (never an HTTP DELETE) |
 | `/vault/mcp` | **vault-mcp**, [`ChristopherJMiller/vault-mcp`](https://github.com/ChristopherJMiller/vault-mcp) | `ObsidianVault` only, as notes, links and Bases rather than files | guarded; on since 2026-12-27 (see "vault-mcp writes") |
-| `/planner/mcp` | **transborder-plan**, port 8081 of the app behind `transborder.chrismiller.xyz` | the travel calendar in its own Postgres | adds freely; changing booked travel or deleting waits for Approve in Telegram; confirmation codes can be written, never read |
+| `/planner/mcp` | **transborder-plan**, port 8081 of the app behind `transborder.chrismiller.xyz` | the travel calendar in its own Postgres | adds, changes and deletes at once, and the app's History can put back what was deleted; going over the Canada limit has to be asked for; confirmation codes can be written, never read |
 
 - **Namespace and app:** namespace `personal-mcp`, Argo app `personal-mcp`, manifests in `cluster/personal-mcp/`. The planner is the exception: `cluster/transborder-plan/`, with its own NetworkPolicy and its own copy of the admin list.
 - **Why it is built this way:** `docs/superpowers/specs/2026-12-26-chatgpt-files-and-vault-design.md`.
