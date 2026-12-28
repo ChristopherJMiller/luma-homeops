@@ -1,0 +1,40 @@
+---
+apiVersion: acid.zalan.do/v1
+kind: postgresql
+metadata:
+  name: acid-transborder
+  labels:
+    app: postgresql
+    cluster: acid-transborder
+spec:
+  enableLogicalBackup: true # nightly pg_dumpall -> B2, docs/backups.md
+  databases:
+    transborder: transborder
+  numberOfInstances: 2
+  spiloRunAsUser: 101
+  spiloRunAsGroup: 103
+  spiloFSGroup: 103
+  postgresql:
+    version: '16'
+    parameters:
+      synchronous_commit: "off"
+      log_min_error_statement: "error"
+  patroni:
+    failsafe_mode: true
+  env: # Patroni REST API auth — docs/postgres.md
+    - name: PATRONI_RESTAPI_USERNAME
+      valueFrom: {secretKeyRef: {name: patroni-restapi, key: username}}
+    - name: PATRONI_RESTAPI_PASSWORD
+      valueFrom: {secretKeyRef: {name: patroni-restapi, key: password}}
+  teamId: acid
+  users:
+    transborder: [] # owns its database, nothing more
+  volume:
+    size: 5Gi
+    storageClass: rook-ceph-block-ssd
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 512Mi

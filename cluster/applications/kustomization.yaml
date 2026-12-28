@@ -63,5 +63,6 @@ resources:
   - telephony-release.yaml
   - traefik.yaml
   - traefik-release.yaml
+  - transborder-plan.yaml
   - trivy-operator.yaml
   - word-arena.yaml
