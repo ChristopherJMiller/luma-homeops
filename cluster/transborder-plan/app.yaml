@@ -1,0 +1,95 @@
+---
+# transborder-plan: Telegram bot and Mini App for planning a year of travel.
+# Code: github.com/ChristopherJMiller/transborder-plan (private; the image is public).
+# Sign-in is the app's own (Telegram's signed initData, two accounts), so there
+# is no SSO middleware: Telegram's in-app browser could not get through it.
+#
+# To update: take the image line from the summary of the repo's `image` workflow
+# run and put it below. The app migrates its own database when it starts.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: transborder-plan
+  labels: {app: transborder-plan}
+spec:
+  replicas: 1
+  strategy: {type: Recreate} # Telegram allows one poller per bot token
+  selector:
+    matchLabels: {app: transborder-plan}
+  template:
+    metadata:
+      labels: {app: transborder-plan}
+    spec:
+      automountServiceAccountToken: false
+      # The Service's own TRANSBORDER_PLAN_* variables would be read as settings,
+      # and the app refuses settings it does not know.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          image: ghcr.io/christopherjmiller/transborder-plan:sha-19da44963aa8d3a40cf2719baf0125a795209474@sha256:f837f8f51fc281ceb6e83471751194bc9e428dcdc188e43abe7adca4900555f8
+          args: [serve]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          ports:
+            - {name: http, containerPort: 8080}
+          envFrom:
+            # bot_token, encryption_key_b64, owner_telegram_id, owner_name, partner_name
+            - secretRef: {name: transborder-config}
+          env:
+            - name: DB_USER
+              valueFrom: {secretKeyRef: {name: transborder.acid-transborder.credentials.postgresql.acid.zalan.do, key: username}}
+            - name: DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: transborder.acid-transborder.credentials.postgresql.acid.zalan.do, key: password}}
+            - name: TRANSBORDER_DATABASE_URL
+              value: postgres://$(DB_USER):$(DB_PASSWORD)@acid-transborder:5432/transborder?sslmode=require
+            - name: TRANSBORDER_PUBLIC_URL
+              value: https://transborder.chrismiller.xyz
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe: # includes a database query
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe: # the page only: a database failover must not restart the app
+            httpGet: {path: /, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: transborder-plan
+  labels: {app: transborder-plan}
+spec:
+  selector: {app: transborder-plan}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: transborder-plan
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: transborder.chrismiller.xyz
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: transborder-plan
+                port: {name: http}
