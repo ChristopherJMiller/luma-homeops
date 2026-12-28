@@ -1,6 +1,7 @@
 ---
-# The ADMIN gate for Chris-only MCP servers: /fastmail/mcp and /vault/mcp on
-# mcp.chrismiller.xyz (cluster/personal-mcp, runbook docs/personal-mcp.md).
+# The ADMIN gate for Chris-only MCP servers: /fastmail/mcp, /vault/mcp and
+# /planner/mcp on mcp.chrismiller.xyz (cluster/personal-mcp and
+# cluster/transborder-plan, runbook docs/personal-mcp.md).
 # Same image as mcp-jwt-auth.yaml, run in its second mode.
 #
 # Two differences from the family gate, both deliberate:
@@ -13,7 +14,7 @@
 #           including Chris's own Gramps connector, open neither path, and a
 #           token for one path does not open the other.
 #
-# The two client ids deliberately lack the `mcp-` prefix, so the family gate
+# The client ids deliberately lack the `mcp-` prefix, so the family gate
 # never admits them on /gramps/mcp either.
 apiVersion: apps/v1
 kind: Deployment
@@ -60,12 +61,12 @@ spec:
             - name: PUBLIC_BASE_URL
               value: https://mcp.chrismiller.xyz
             - name: MCP_RESOURCES
-              value: /fastmail/mcp,/vault/mcp
+              value: /fastmail/mcp,/vault/mcp,/planner/mcp
             # Adding a path means a line here, an MCP_RESOURCES entry, a Dex
             # client and a path on the mcp-gateway-admin Ingress. Startup fails
             # if any resource lacks a client.
             - name: RESOURCE_CLIENTS
-              value: /fastmail/mcp=chatgpt-files,/vault/mcp=chatgpt-vault
+              value: /fastmail/mcp=chatgpt-files,/vault/mcp=chatgpt-vault,/planner/mcp=chatgpt-planner
           ports:
             - name: http
               containerPort: 4181

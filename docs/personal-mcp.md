@@ -1,26 +1,27 @@
-# personal-mcp: Chris's Fastmail Files and Obsidian vault for ChatGPT
+# personal-mcp: Chris's Fastmail Files, Obsidian vault and travel planner for ChatGPT
 
-Two MCP servers that only Chris can use, published on `mcp.chrismiller.xyz` next to the family Gramps endpoint, but behind a different gate.
+Three MCP servers that only Chris can use, published on `mcp.chrismiller.xyz` next to the family Gramps endpoint, but behind a different gate.
 
 | Path | Server | Reaches | Writes |
 |---|---|---|---|
 | `/fastmail/mcp` | **fastmail-mcp** in complement mode: Chris's fork of `MadLlama25/fastmail-mcp`, branch `galaxy` | Fastmail Files over WebDAV, minus the hidden `ObsidianVault` folder, plus PDF text | create, folders, move, overwrite (current etag required), delete into `Trash/fastmail-mcp/` (never an HTTP DELETE) |
 | `/vault/mcp` | **vault-mcp**, [`ChristopherJMiller/vault-mcp`](https://github.com/ChristopherJMiller/vault-mcp) | `ObsidianVault` only, as notes, links and Bases rather than files | guarded; on since 2026-12-27 (see "vault-mcp writes") |
+| `/planner/mcp` | **transborder-plan**, port 8081 of the app behind `transborder.chrismiller.xyz` | the travel calendar in its own Postgres | adds freely; changing booked travel or deleting waits for Approve in Telegram; confirmation codes can be written, never read |
 
-- **Namespace and app:** namespace `personal-mcp`, Argo app `personal-mcp`, manifests in `cluster/personal-mcp/`.
+- **Namespace and app:** namespace `personal-mcp`, Argo app `personal-mcp`, manifests in `cluster/personal-mcp/`. The planner is the exception: `cluster/transborder-plan/`, with its own NetworkPolicy and its own copy of the admin list.
 - **Why it is built this way:** `docs/superpowers/specs/2026-12-26-chatgpt-files-and-vault-design.md`.
 - **Build order:** `docs/superpowers/plans/2026-12-26-chatgpt-files-and-vault.md`.
 
 ## Who gets in, in layers
 
-1. **Dex clients.** Each ChatGPT connector signs in with its own fixed client, `chatgpt-files` and `chatgpt-vault`, defined in `cluster/dex/config.secret.yaml`. In ChatGPT they are entered as a "user-defined OAuth client". There is no dynamic registration, and `/oauth/register` stays blocked (Luma 0a).
+1. **Dex clients.** Each ChatGPT connector signs in with its own fixed client, `chatgpt-files`, `chatgpt-vault` and `chatgpt-planner`, defined in `cluster/dex/config.secret.yaml`. In ChatGPT they are entered as a "user-defined OAuth client". There is no dynamic registration, and `/oauth/register` stays blocked (Luma 0a).
    - **No `mcp-` prefix,** so the family gate never admits their tokens on `/gramps/mcp`.
 2. **`mcp-jwt-auth-admin`** (`cluster/oauth2-proxy/mcp-jwt-auth-admin.yaml`) is a forward-auth gate on the `mcp-gateway-admin` Ingress.
    - **Admin list:** the email must be on it (`oauth2-proxy-admin-emails`, one address).
    - **One client per path:** `RESOURCE_CLIENTS`. A token for one path does not open the other, and the family gate's clients open neither.
    - **`trustForwardHeader` stays false.**
 3. **The gateway** checks the Dex signature and proxies.
-4. **Each server checks the token again itself:** issuer, expiry, its own client id, and the email against `allowed-emails`. That Secret is generated from the admin list by `scripts/mirror-admin-list.sh` (pre-commit). No bypass flag exists.
+4. **Each server checks the token again itself:** issuer, expiry, its own client id, and the email against `allowed-emails`. That Secret is generated, once per namespace, from the admin list by `scripts/mirror-admin-list.sh` (pre-commit). No bypass flag exists.
 5. **NetworkPolicy:** ingress only from the gateway pods, and egress only DNS plus internet 80/443.
 
 Never put these paths on the family `mcp-gateway` Ingress.
@@ -29,17 +30,17 @@ Never put these paths on the family `mcp-gateway` Ingress.
 
 In ChatGPT (web, Developer mode), create one connector per server:
 
-| Field | Files | Vault |
-|---|---|---|
-| MCP server URL | `https://mcp.chrismiller.xyz/fastmail/mcp` | `https://mcp.chrismiller.xyz/vault/mcp` |
-| Authentication | OAuth, user-defined client | OAuth, user-defined client |
-| Client ID | `chatgpt-files` | `chatgpt-vault` |
-| Client secret | empty | empty |
-| Token endpoint auth method | **`none`** | **`none`** |
+| Field | Files | Vault | Planner |
+|---|---|---|---|
+| MCP server URL | `https://mcp.chrismiller.xyz/fastmail/mcp` | `https://mcp.chrismiller.xyz/vault/mcp` | `https://mcp.chrismiller.xyz/planner/mcp` |
+| Authentication | OAuth, user-defined client | OAuth, user-defined client | OAuth, user-defined client |
+| Client ID | `chatgpt-files` | `chatgpt-vault` | `chatgpt-planner` |
+| Client secret | empty | empty | empty |
+| Token endpoint auth method | **`none`** | **`none`** | **`none`** |
 
 Learned 2026-12-26:
 - **Token endpoint auth method must be `none`.** The metadata only advertises `client_secret_basic`/`client_secret_post` (Dex does not list `none`), and with an empty secret ChatGPT then rejects the form with "Some app settings were rejected".
-- **ChatGPT's callback is per account, not per connector:** `https://chatgpt.com/connector/oauth/G_DaC-OGWUOC`, the same one the Gramps DCR client registered. Both static clients list it. Dex matches redirect URIs exactly (no wildcards). If ChatGPT ever sends a different one, the sign-in ends on "Unregistered redirect_uri (…)": add that exact URI to both clients in `cluster/dex/config.secret.yaml`, reseal, and restart Dex.
+- **ChatGPT's callback is per account, not per connector:** `https://chatgpt.com/connector/oauth/G_DaC-OGWUOC`, the same one the Gramps DCR client registered. Every static client lists it. Dex matches redirect URIs exactly (no wildcards). If ChatGPT ever sends a different one, the sign-in ends on "Unregistered redirect_uri (…)": add that exact URI to every client in `cluster/dex/config.secret.yaml`, reseal, and restart Dex.
 
 ## Credentials
 
@@ -103,7 +104,7 @@ You need all of the following, and the admin gate refuses to start if a path lac
 2. a `MCP_RESOURCES` and `RESOURCE_CLIENTS` entry in `mcp-jwt-auth-admin.yaml`;
 3. a gateway `proxy` entry;
 4. a path on `mcp-gateway-admin`;
-5. a Deployment in `personal-mcp`, which checks the token itself.
+5. a Deployment in `personal-mcp`, which checks the token itself. For a server in a namespace of its own, also add a line to `scripts/mirror-admin-list.sh` and a NetworkPolicy that admits only the gateway.
 
 ## Troubleshooting
 

@@ -7,6 +7,8 @@ resources:
   - logical-backup-s3.yaml
   - patroni-restapi.yaml
   - config.yaml
+  - allowed-emails.yaml
+  - netpol.yaml
   - psql.yaml
   - app.yaml
 patches:

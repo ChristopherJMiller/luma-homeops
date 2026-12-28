@@ -31,7 +31,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: app
-          image: ghcr.io/christopherjmiller/transborder-plan:sha-19da44963aa8d3a40cf2719baf0125a795209474@sha256:f837f8f51fc281ceb6e83471751194bc9e428dcdc188e43abe7adca4900555f8
+          image: ghcr.io/christopherjmiller/transborder-plan:sha-767d3c9b83da3bda888dd34820d35d9f0960db91@sha256:c4ae98d013eac7e99a7e19673c53d6405ead16c62269d3ed5e820870278d81c3
           args: [serve]
           securityContext:
             allowPrivilegeEscalation: false
@@ -39,8 +39,9 @@ spec:
             capabilities: {drop: [ALL]}
           ports:
             - {name: http, containerPort: 8080}
+            - {name: agents, containerPort: 8081} # MCP, only for the gateway (netpol.yaml)
           envFrom:
-            # bot_token, encryption_key_b64, owner_telegram_id, owner_name, partner_name
+            # bot_token, encryption_key_b64, owner_telegram_id, owner_name, partner_name, serpapi_key
             - secretRef: {name: transborder-config}
           env:
             - name: DB_USER
@@ -51,6 +52,13 @@ spec:
               value: postgres://$(DB_USER):$(DB_PASSWORD)@acid-transborder:5432/transborder?sslmode=require
             - name: TRANSBORDER_PUBLIC_URL
               value: https://transborder.chrismiller.xyz
+            # /planner/mcp on mcp.chrismiller.xyz: docs/personal-mcp.md
+            - {name: TRANSBORDER_MCP__BIND_ADDR, value: "0.0.0.0:8081"}
+            - {name: TRANSBORDER_MCP__OIDC_ISSUER, value: "https://dex.chrismiller.xyz"}
+            - {name: TRANSBORDER_MCP__CLIENT_ID, value: chatgpt-planner}
+            - {name: TRANSBORDER_MCP__ALLOWED_EMAILS_FILE, value: /etc/transborder/emails}
+          volumeMounts:
+            - {name: allowed-emails, mountPath: /etc/transborder, readOnly: true}
           startupProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 3
@@ -66,6 +74,9 @@ spec:
           resources:
             requests: {cpu: 25m, memory: 64Mi}
             limits: {memory: 256Mi}
+      volumes:
+        - name: allowed-emails
+          secret: {secretName: allowed-emails}
 ---
 apiVersion: v1
 kind: Service
@@ -76,6 +87,7 @@ spec:
   selector: {app: transborder-plan}
   ports:
     - {name: http, port: 80, targetPort: http}
+    - {name: agents, port: 8081, targetPort: agents}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

@@ -1,0 +1,14 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: allowed-emails
+  namespace: transborder-plan
+spec:
+  encryptedData:
+    emails: AgAdjcvIbxPZ/g7TOPVlbOrpuOM6ZhkX6KUJro6HMbRi0WaUvRm2LpZs+B6CJTG5YLn+XnvzGyW8HlDWU2cKkfxhaNZHBDtLFdQ7lRBSXVdtEqRK3zO2XweO8LfPSB+/AaszY5FlQ+DV/pnR9JL/Ic/hze7of2nZhvqm/fYM1Gup/pTx2ykpuwdqiqyUtWXC8X/saV82o+QJ9sLXxYQ7gB0WG/1bcjVi0+OA/f9p8EvPh2UGxwTRdZj6P+d8vaW3Wx5xeJoDYEMnidrrRihetTOrX2pbceOlRDpI0aAu9Mv2VGnLo702akp4YNtpxpysqpfMn+71F5Zs2zLH7KQbfthHs+StF1rEjBFmv43rFCC+oY3rbp2AOCO1v7+m3lm5WN8M7sPVeyAeLzmLUYP99rj5aQJJEVK2iJ5WaeMmM1aBr2HVt6B+VGK+ply7l7sRr1jcL3/wRd6QuJuquAu33KhWtT/1FDtGcTCPpD6kwfC+7BN5XAIIWLkQWo08DxCwaWHw+0bp+aKgj1s0zfMZrDHI14hkg3IxYz/sB4Bb6RFHTCQTZKM4K3QEaL4F4hIAzF2FGpgRJUlklmN0IxYmBMkQBENFk4yk3kEOIDDl8IN+/lyIV5GStdQrMRJOWMeORafpoT9iL4qfr+eEZYM1bqzUoqKMUeiWnOOaUAmh/jsPdgi5R1qa27kHO2RC272hRMoZIa7xBt0/vMAbSB3WMgOk+t5QEyk=
+  template:
+    metadata:
+      name: allowed-emails
+      namespace: transborder-plan
+    type: Opaque
