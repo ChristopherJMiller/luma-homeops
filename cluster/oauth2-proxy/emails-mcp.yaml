@@ -1,0 +1,13 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: mcp-jwt-auth-admin-emails
+  namespace: oauth2-proxy
+spec:
+  encryptedData:
+    emails: AgCPQ2sZ/KN+1fZNDdrlcrfU9wHyu9OaS606rYMPgTx1rwQf0eaMmwC4waBI0AZdsTQDqFtZc7FgpHv5JYol+Gnw3CSpD7PpV7Cag+JTJUNTYXCtFGzSTKbm8pasSwQRsmcWub0DqrKr+rNZ6BhWIkJFkfruH9l5wlGP50dFKHoUqXEdOY4oPgljgbM3hAiNjwoFPQQYQ3xy6s9u1hQUDqbOIhfPzTzSQNqmBa7WBM0y7HEdKcZiqJlV6cmuw9+0JP9yatXhf32iIhqXQp7R6af0WvdWWr50CkHYS7hdXmzzksK/uQyRe49JofyvNM9nvx5sYNtBF91gvQkmqKvTqMFjpC5ca9OoG+dfusK3nzBTxNacjuVbDDCfCgcFzXfKFpbfkJQrn36+tNWbYy1+FUIiidYKVhD/CzsNndKg0k14I9AmgByTI/uP1lNDM9xaGt9aPvtCZYrNW+/mEOo80MWYdigqGYP43FT2Si/SMUwZdLMPmfewxKRwT9BVxIfFeT5ZkePhCB6JziIh0urzrVOTmawQQxZO3PpsaVjur11lcwF823QpmuANt/7mrMumxDbTHXLAIvpxoEgpoxQqi0YqMQrOyu/nDyZhlo1cys1G9flt09ONUOMVLelXPSs77H027grP6lPgMeqY9TpHdTHguCsIuJgDglYA8JLnxOc2j7rjiUkdgWKvw36ve8PXejYlzBD+zT39Sgg+RfLKM0oKhkXwrSuOu9nwzz5Y8WNeTEQQmXSo5F1RxTSatbg=
+  template:
+    metadata:
+      name: mcp-jwt-auth-admin-emails
+      namespace: oauth2-proxy

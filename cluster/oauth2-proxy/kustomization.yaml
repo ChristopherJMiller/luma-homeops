@@ -8,6 +8,7 @@ resources:
   - emails-admin.yaml
   - emails-family.yaml
   - emails-friends.yaml
+  - emails-mcp.yaml
   - admin.yaml
   - family-rs.yaml
   - friends.yaml

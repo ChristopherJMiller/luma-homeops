@@ -8,6 +8,7 @@ resources:
   - patroni-restapi.yaml
   - config.yaml
   - allowed-emails.yaml
+  - partner-emails.yaml
   - netpol.yaml
   - psql.yaml
   - app.yaml

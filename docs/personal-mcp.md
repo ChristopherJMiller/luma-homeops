@@ -1,6 +1,6 @@
 # personal-mcp: Chris's Fastmail Files, Obsidian vault and travel planner for ChatGPT
 
-Three MCP servers that only Chris can use, published on `mcp.chrismiller.xyz` next to the family Gramps endpoint, but behind a different gate.
+Three private MCP servers, published on `mcp.chrismiller.xyz` next to the family Gramps endpoint, but behind a different gate. Only Chris can use the first two. Erin can use the planner as well.
 
 | Path | Server | Reaches | Writes |
 |---|---|---|---|
@@ -17,11 +17,11 @@ Three MCP servers that only Chris can use, published on `mcp.chrismiller.xyz` ne
 1. **Dex clients.** Each ChatGPT connector signs in with its own fixed client, `chatgpt-files`, `chatgpt-vault` and `chatgpt-planner`, defined in `cluster/dex/config.secret.yaml`. In ChatGPT they are entered as a "user-defined OAuth client". There is no dynamic registration, and `/oauth/register` stays blocked (Luma 0a).
    - **No `mcp-` prefix,** so the family gate never admits their tokens on `/gramps/mcp`.
 2. **`mcp-jwt-auth-admin`** (`cluster/oauth2-proxy/mcp-jwt-auth-admin.yaml`) is a forward-auth gate on the `mcp-gateway-admin` Ingress.
-   - **Admin list:** the email must be on it (`oauth2-proxy-admin-emails`, one address).
+   - **Its own list:** the email must be on `cluster/oauth2-proxy/emails-mcp.secret.yaml`: Chris, and Erin for the planner. The admin tier's list is a different one, because it opens the admin web apps.
    - **One client per path:** `RESOURCE_CLIENTS`. A token for one path does not open the other, and the family gate's clients open neither.
    - **`trustForwardHeader` stays false.**
 3. **The gateway** checks the Dex signature and proxies.
-4. **Each server checks the token again itself:** issuer, expiry, its own client id, and the email against `allowed-emails`. That Secret is generated, once per namespace, from the admin list by `scripts/mirror-admin-list.sh` (pre-commit). No bypass flag exists.
+4. **Each server checks the token again itself:** issuer, expiry, its own client id, and the email against `allowed-emails`. That Secret is generated, once per namespace, from the admin list by `scripts/mirror-admin-list.sh` (pre-commit). So the files and vault servers refuse Erin. The planner has a second list, `partner-emails`, and whoever is on it acts as Erin. No bypass flag exists.
 5. **NetworkPolicy:** ingress only from the gateway pods, and egress only DNS plus internet 80/443.
 
 Never put these paths on the family `mcp-gateway` Ingress.
@@ -41,6 +41,10 @@ In ChatGPT (web, Developer mode), create one connector per server:
 Learned 2026-12-26:
 - **Token endpoint auth method must be `none`.** The metadata only advertises `client_secret_basic`/`client_secret_post` (Dex does not list `none`), and with an empty secret ChatGPT then rejects the form with "Some app settings were rejected".
 - **ChatGPT's callback is per account, not per connector:** `https://chatgpt.com/connector/oauth/G_DaC-OGWUOC`, the same one the Gramps DCR client registered. Every static client lists it. Dex matches redirect URIs exactly (no wildcards). If ChatGPT ever sends a different one, the sign-in ends on "Unregistered redirect_uri (…)": add that exact URI to every client in `cluster/dex/config.secret.yaml`, reseal, and restart Dex.
+
+## Connecting Claude (planner only)
+
+In the planner, More → "Connect an assistant" opens Claude's form with the name and address filled in. There, choose your own OAuth client, enter `chatgpt-planner` and leave the secret empty. Erin signs in with "Login with Microsoft". The Dex client lists `https://claude.ai/api/mcp/auth_callback`, and the claude.com one.
 
 ## Credentials
 

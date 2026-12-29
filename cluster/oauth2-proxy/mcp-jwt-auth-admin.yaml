@@ -1,13 +1,14 @@
 ---
-# The ADMIN gate for Chris-only MCP servers: /fastmail/mcp, /vault/mcp and
+# The ADMIN gate for the private MCP servers: /fastmail/mcp, /vault/mcp and
 # /planner/mcp on mcp.chrismiller.xyz (cluster/personal-mcp and
 # cluster/transborder-plan, runbook docs/personal-mcp.md).
 # Same image as mcp-jwt-auth.yaml, run in its second mode.
 #
 # Two differences from the family gate, both deliberate:
 #
-#   who     the ADMIN list (oauth2-proxy-admin-emails, the same Secret the
-#           oauth2-proxy admin tier reads), not the family list.
+#   who     its own list (mcp-jwt-auth-admin-emails): Chris, and Erin for the
+#           planner. Not the family list. Each server then checks a list of its
+#           own, and only the planner has Erin on it.
 #   which   RESOURCE_CLIENTS: each path admits exactly one Dex client, the fixed
 #           client its ChatGPT connector signs in with (cluster/dex). No `mcp-`
 #           prefix rule and no grandfathering, so the family gate's clients,
@@ -94,7 +95,7 @@ spec:
       volumes:
         - name: emails
           secret:
-            secretName: oauth2-proxy-admin-emails
+            secretName: mcp-jwt-auth-admin-emails
             items:
               - key: emails
                 path: emails

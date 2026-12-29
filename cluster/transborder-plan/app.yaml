@@ -57,8 +57,11 @@ spec:
             - {name: TRANSBORDER_MCP__OIDC_ISSUER, value: "https://dex.chrismiller.xyz"}
             - {name: TRANSBORDER_MCP__CLIENT_ID, value: chatgpt-planner}
             - {name: TRANSBORDER_MCP__ALLOWED_EMAILS_FILE, value: /etc/transborder/emails}
+            - {name: TRANSBORDER_MCP__PARTNER_EMAILS_FILE, value: /etc/transborder-partner/emails}
+            - {name: TRANSBORDER_MCP__PUBLIC_URL, value: "https://mcp.chrismiller.xyz/planner/mcp"} # shown in the app
           volumeMounts:
             - {name: allowed-emails, mountPath: /etc/transborder, readOnly: true}
+            - {name: partner-emails, mountPath: /etc/transborder-partner, readOnly: true}
           startupProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 3
@@ -77,6 +80,8 @@ spec:
       volumes:
         - name: allowed-emails
           secret: {secretName: allowed-emails}
+        - name: partner-emails
+          secret: {secretName: partner-emails}
 ---
 apiVersion: v1
 kind: Service
