@@ -31,7 +31,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: app
-          image: ghcr.io/christopherjmiller/transborder-plan:sha-215f2561e5e3fdb5d209d9532a8efbbc6a60407d@sha256:7f8749c14d43bfd48d2b503f3938f76e58499c586d180074bee8f276fac2238f
+          image: ghcr.io/christopherjmiller/transborder-plan:sha-656fcdd150e3546d30427d93758a9c0857c770f4@sha256:46a70b4241186dc3abb73b8238f19e0a32243750a34f6e30d52181ee0358e889
           args: [serve]
           securityContext:
             allowPrivilegeEscalation: false
