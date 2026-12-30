@@ -1,11 +1,12 @@
-# personal-mcp: Chris's Fastmail Files, Obsidian vault and travel planner for ChatGPT
+# personal-mcp: Chris's Fastmail Files, Obsidian vault, Whering wardrobe and travel planner for ChatGPT
 
-Three private MCP servers, published on `mcp.chrismiller.xyz` next to the family Gramps endpoint, but behind a different gate. Only Chris can use the first two. Erin can use the planner as well.
+Four private MCP servers, published on `mcp.chrismiller.xyz` next to the family Gramps endpoint, but behind a different gate. Only Chris can use the first three. Erin can use the planner as well.
 
 | Path | Server | Reaches | Writes |
 |---|---|---|---|
 | `/fastmail/mcp` | **fastmail-mcp** in complement mode: Chris's fork of `MadLlama25/fastmail-mcp`, branch `galaxy` | Fastmail Files over WebDAV, minus the hidden `ObsidianVault` folder, plus PDF text | create, folders, move, overwrite (current etag required), delete into `Trash/fastmail-mcp/` (never an HTTP DELETE) |
 | `/vault/mcp` | **vault-mcp**, [`ChristopherJMiller/vault-mcp`](https://github.com/ChristopherJMiller/vault-mcp) | `ObsidianVault` only, as notes, links and Bases rather than files | guarded; on since 2026-12-27 (see "vault-mcp writes") |
+| `/wardrobe/mcp` | **wardrobe-mcp**, [`ChristopherJMiller/wardrobe-mcp`](https://github.com/ChristopherJMiller/wardrobe-mcp) | Chris's Whering account, through the same calls Whering's browser extension makes (a private API); image and product-page fetches on the public internet | adds pieces, wishlist items and moodboard images, and makes folders and moodboards; cannot list, edit or delete wardrobe pieces (see "Whering link") |
 | `/planner/mcp` | **transborder-plan**, port 8081 of the app behind `transborder.chrismiller.xyz` | the travel calendar in its own Postgres | adds, changes and deletes at once, and the app's History can put back what was deleted; going over the Canada limit has to be asked for; confirmation codes can be written, never read |
 
 - **Namespace and app:** namespace `personal-mcp`, Argo app `personal-mcp`, manifests in `cluster/personal-mcp/`. The planner is the exception: `cluster/transborder-plan/`, with its own NetworkPolicy and its own copy of the admin list.
@@ -14,7 +15,7 @@ Three private MCP servers, published on `mcp.chrismiller.xyz` next to the family
 
 ## Who gets in, in layers
 
-1. **Dex clients.** Each ChatGPT connector signs in with its own fixed client, `chatgpt-files`, `chatgpt-vault` and `chatgpt-planner`, defined in `cluster/dex/config.secret.yaml`. In ChatGPT they are entered as a "user-defined OAuth client". There is no dynamic registration, and `/oauth/register` stays blocked (Luma 0a).
+1. **Dex clients.** Each ChatGPT connector signs in with its own fixed client, `chatgpt-files`, `chatgpt-vault`, `chatgpt-wardrobe` and `chatgpt-planner`, defined in `cluster/dex/config.secret.yaml`. In ChatGPT they are entered as a "user-defined OAuth client". There is no dynamic registration, and `/oauth/register` stays blocked (Luma 0a).
    - **No `mcp-` prefix,** so the family gate never admits their tokens on `/gramps/mcp`.
 2. **`mcp-jwt-auth-admin`** (`cluster/oauth2-proxy/mcp-jwt-auth-admin.yaml`) is a forward-auth gate on the `mcp-gateway-admin` Ingress.
    - **Its own list:** the email must be on `cluster/oauth2-proxy/emails-mcp.secret.yaml`: Chris, and Erin for the planner. The admin tier's list is a different one, because it opens the admin web apps.
@@ -30,21 +31,23 @@ Never put these paths on the family `mcp-gateway` Ingress.
 
 In ChatGPT (web, Developer mode), create one connector per server:
 
-| Field | Files | Vault | Planner |
-|---|---|---|---|
-| MCP server URL | `https://mcp.chrismiller.xyz/fastmail/mcp` | `https://mcp.chrismiller.xyz/vault/mcp` | `https://mcp.chrismiller.xyz/planner/mcp` |
-| Authentication | OAuth, user-defined client | OAuth, user-defined client | OAuth, user-defined client |
-| Client ID | `chatgpt-files` | `chatgpt-vault` | `chatgpt-planner` |
-| Client secret | empty | empty | empty |
-| Token endpoint auth method | **`none`** | **`none`** | **`none`** |
+| Field | Files | Vault | Wardrobe | Planner |
+|---|---|---|---|---|
+| MCP server URL | `https://mcp.chrismiller.xyz/fastmail/mcp` | `https://mcp.chrismiller.xyz/vault/mcp` | `https://mcp.chrismiller.xyz/wardrobe/mcp` | `https://mcp.chrismiller.xyz/planner/mcp` |
+| Authentication | OAuth, user-defined client | OAuth, user-defined client | OAuth, user-defined client | OAuth, user-defined client |
+| Client ID | `chatgpt-files` | `chatgpt-vault` | `chatgpt-wardrobe` | `chatgpt-planner` |
+| Client secret | empty | empty | empty | empty |
+| Token endpoint auth method | **`none`** | **`none`** | **`none`** | **`none`** |
 
 Learned 2026-12-26:
 - **Token endpoint auth method must be `none`.** The metadata only advertises `client_secret_basic`/`client_secret_post` (Dex does not list `none`), and with an empty secret ChatGPT then rejects the form with "Some app settings were rejected".
 - **ChatGPT's callback is per account, not per connector:** `https://chatgpt.com/connector/oauth/G_DaC-OGWUOC`, the same one the Gramps DCR client registered. Every static client lists it. Dex matches redirect URIs exactly (no wildcards). If ChatGPT ever sends a different one, the sign-in ends on "Unregistered redirect_uri (…)": add that exact URI to every client in `cluster/dex/config.secret.yaml`, reseal, and restart Dex.
 
-## Connecting Claude (planner only)
+## Connecting Claude (planner and wardrobe)
 
 In the planner, More → "Connect an assistant" opens Claude's form with the name and address filled in. There, choose your own OAuth client, enter `chatgpt-planner` and leave the secret empty. Erin signs in with "Login with Microsoft". The Dex client lists `https://claude.ai/api/mcp/auth_callback`, and the claude.com one.
+
+For the wardrobe, add a custom connector in Claude's settings, with URL `https://mcp.chrismiller.xyz/wardrobe/mcp`. Under the advanced settings, enter client ID `chatgpt-wardrobe` and leave the secret empty. The client lists the same two Claude callbacks.
 
 ## Credentials
 
@@ -62,6 +65,7 @@ In the planner, More → "Connect an assistant" opens Claude's form with the nam
 |---|---|
 | everything, now | remove the paths from the `mcp-gateway-admin` Ingress, or scale the Deployment to 0 (S2 incident exception, then revert through git) |
 | a server's Fastmail access | revoke its app password in Fastmail (Settings → Privacy & Security → App passwords). **Not while the temporary shared password is in use** (Credentials, above): that would stop the desktop sync too |
+| wardrobe-mcp's Whering access | sign out of Whering everywhere, or change its password ("Whering link", below) |
 | a ChatGPT connector | delete its Dex static client, then `kubectl -n dex rollout restart deploy/dex` (Dex reads config at startup only) |
 
 ## The hidden-path rule (fastmail-mcp)
@@ -92,6 +96,7 @@ Every image is pinned here as `:sha-<short>@sha256:…`. A merged upstream bump 
 |---|---|---|
 | `ghcr.io/christopherjmiller/fastmail-files-mcp` | this repo, `.github/workflows/fastmail-files-mcp-image.yml` | the fork commit pinned in `images/fastmail-files-mcp/source.sh`; the tag is that commit's short sha |
 | `ghcr.io/christopherjmiller/vault-mcp` | the vault-mcp repo, `.github/workflows/image.yml` | push to `main` |
+| `ghcr.io/christopherjmiller/wardrobe-mcp` | the wardrobe-mcp repo, `.github/workflows/image.yml` | push to `main`. The first push (2026-12-30) was refused at the manifest, like fastmail-mcp's, but a re-run published it. An automatic re-pin of the extension fingerprint publishes no image, and needs none |
 | `ghcr.io/christopherjmiller/mcp-jwt-auth` (admin gate) | this repo, `.github/workflows/mcp-jwt-auth.yml` | `images/mcp-jwt-auth/` |
 
 **Why fastmail-mcp is built here:** GHCR denied the fork's workflow token at the manifest push (2026-12-26, under `fastmail-mcp` and `fastmail-mcp-galaxy`). The fork's own `galaxy-image.yml` still tests and smoke-checks every `galaxy` push but publishes nothing.
@@ -110,10 +115,28 @@ You need all of the following, and the admin gate refuses to start if a path lac
 4. a path on `mcp-gateway-admin`;
 5. a Deployment in `personal-mcp`, which checks the token itself. For a server in a namespace of its own, also add a line to `scripts/mirror-admin-list.sh` and a NetworkPolicy that admits only the gateway.
 
+## Whering link (wardrobe-mcp)
+
+wardrobe-mcp signs in to Whering the way the extension does, with a Firebase refresh token for Chris's account (no password). It mints hour-long ID tokens from it. Design and the accepted risk of using a private API: `docs/superpowers/specs/2026-12-29-wardrobe-mcp-design.md`.
+
+- **The token** is `cluster/personal-mcp/whering-link.secret.yaml`, key `refresh-token`, read at start.
+- **To relink** (after `WardrobeWheringLinkBroken`, or `whering_status` saying so):
+  1. On a machine with the repo, `nix run github:ChristopherJMiller/wardrobe-mcp -- link --out /tmp/whering-refresh-token`. It prints a login URL.
+  2. Open it in a browser profile **without** the extension, and sign in as usual. The browser then stops on a blocked `chrome-extension://…/index.html?authCode=…` page. Paste that URL into `link`.
+  3. Put the file's contents in the `.secret.yaml`, `rm` the sealed sibling, `./sign.sh`, commit, and restart `deploy/wardrobe-mcp`. Delete the file.
+- **To unlink:** sign out of Whering everywhere, or change its password. Or delete the Secret and scale to 0.
+- **The ledger** is `/data/ledger.jsonl` on the PVC `wardrobe-mcp-data`, one line per save. It is what stops a resent batch from making duplicates. A damaged line stops startup instead of being skipped: fix that line, never delete the file.
+- **Pace and caps** (the Deployment's env): 5 s between saves, at most 60 an hour and 150 a day, and 45 s of work per call. Items past a cap come back `not_attempted`, with the time the cap frees up.
+- **Drift:** the source repo's `extension-drift` workflow compares the extension the Chrome Web Store serves with the pin every Monday. A change that misses the calls this server makes is re-pinned automatically. A change to one of them opens an issue for Copilot to draft a fix. A human merges it after one real save, then re-pins the image here.
+- **Alerts** (`wardrobe-mcp-alerts`): `WardrobeWheringLinkBroken` (Firebase refused the refresh token), `WardrobeWheringAuthRefused` (Whering answered 401/403: a dead link or a changed API), and `WardrobeMcpDown`.
+- New wardrobe pieces are **public** by default, as from the extension.
+
 ## Troubleshooting
 
 | Symptom | Look at |
 |---|---|
+| wardrobe: a save `failed` with a Whering message | the message is Whering's own. `401`/`403` on every item: the link, above. `404` on a path: Whering changed its API; run the source repo's `extension-drift` workflow |
+| wardrobe: `find_product_images` says `blocked` | expected for many shops (bot checks, 403, 429). Pass image URLs found some other way |
 | ChatGPT: "couldn't connect" | `curl -si https://mcp.chrismiller.xyz/vault/mcp` should be 401 naming `/.well-known/oauth-protected-resource/vault/mcp`; then the admin gate's logs (`kubectl -n oauth2-proxy logs deploy/mcp-jwt-auth-admin`), which name the denying client id, never the token or the email |
 | 403 after signing in | signed in with an account that is not on the admin list |
 | 401 `not this resource's client` | the connector is using the other path's client id |

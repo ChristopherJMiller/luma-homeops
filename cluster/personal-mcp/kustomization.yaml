@@ -3,6 +3,8 @@
 #   /fastmail/mcp  fastmail-mcp (complement mode): Fastmail Files, read-only,
 #                  with the Obsidian vault hidden
 #   /vault/mcp     vault-mcp: the Obsidian vault, guarded writes
+#   /wardrobe/mcp  wardrobe-mcp: saves clothes to Whering as its browser
+#                  extension does (spec 2026-12-29-wardrobe-mcp-design.md)
 # Edge: cluster/mcp-gateway (mcp-gateway-admin Ingress) behind
 # cluster/oauth2-proxy/mcp-jwt-auth-admin.yaml. Spec:
 # docs/superpowers/specs/2026-12-26-chatgpt-files-and-vault-design.md.
@@ -21,8 +23,12 @@ resources:
   - vault-webdav.yaml
   - fastmail-mcp.yaml
   - vault-mcp.yaml
-# Default-deny, DNS, and egress to the internet on 80/443 only (Fastmail, plus
-# Dex's public issuer for token keys via the WAN /25). Never the cluster, the
+  # The Whering link (a Firebase refresh token, no password) and the server.
+  - whering-link.yaml
+  - wardrobe-mcp.yaml
+# Default-deny, DNS, and egress to the internet on 80/443 only (Fastmail,
+# Whering and the image hosts it saves from, plus Dex's public issuer for token
+# keys via the WAN /25). Never the cluster, the
 # LAN, the tailnet or the router. Ingress only from the MCP gateway (below).
 components:
   - ../components/netpol/default-deny

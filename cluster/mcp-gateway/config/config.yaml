@@ -40,7 +40,7 @@ proxy:
     authentication:
       enabled: true
 
-  # Chris-only servers (cluster/personal-mcp, docs/personal-mcp.md). These two
+  # Chris-only servers (cluster/personal-mcp, docs/personal-mcp.md). These
   # paths sit on the mcp-gateway-admin Ingress, behind the ADMIN gate
   # (mcp-jwt-auth-admin), not the family gate. Each server also verifies the
   # token itself.
@@ -52,6 +52,11 @@ proxy:
   - path: /vault/mcp
     http:
       url: http://vault-mcp.personal-mcp.svc.cluster.local:8080/mcp
+    authentication:
+      enabled: true
+  - path: /wardrobe/mcp
+    http:
+      url: http://wardrobe-mcp.personal-mcp.svc.cluster.local:8080/mcp
     authentication:
       enabled: true
   - path: /planner/mcp
