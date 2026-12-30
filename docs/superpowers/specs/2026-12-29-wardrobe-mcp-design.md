@@ -208,6 +208,16 @@ Commit `482f4948`: image `sha-fa202bf`; Dex client `chatgpt-wardrobe` (ChatGPT, 
 - Checked: the pod logs "the Whering link works"; `/wardrobe/mcp` answers 401 naming its resource metadata; Dex sends `chatgpt-wardrobe` with Claude's callback on to Google, and refuses an unregistered callback (400) and an unknown client (404). Dex was rolled (two replicas) to read the new client.
 - Left for step 5: connecting ChatGPT and Claude, and the first real tool call through the gate.
 
+### Image sources and wardrobe reads (step 6): 2026-12-30
+
+Chris's pipeline is Google Photos, Gemini, Google Drive, his audit, then this server, with no public image hosting. The server always uploaded bytes to Whering's bucket itself, so only the download step changes (wardrobe-mcp `9cf2712`, homeops re-pin with `MAX_REQUEST_BYTES` 24 MiB and 512Mi):
+- An item's image is one of `image_url`, `image_base64` (raw or a `data:` URI; JPEG, PNG or WebP) or `image_file`: an index into `image_files`, the files ChatGPT attaches (`_meta["openai/fileParams"]`, a temporary download link). A chat assistant cannot write out a photo as base64, so attachments are the route from ChatGPT. A server-side Drive reader was considered and dropped (Chris: the Drive API side would be hard). Claude can pass files only to directory connectors, so from Claude a save needs an image URL or a small base64 image.
+- Base64 is never logged, stored or echoed; download links are never kept (they are signed).
+- `shop_link` is optional for wardrobe pieces. A real save without one (2026-12-30, a generated test tee) returned 201 with `shop_link: null`.
+- `external_id` (e.g. `WRD-0005`) is a ledger key: returned, and a repeat is a duplicate unless `force`.
+- Reads beyond the extension, with Chris's OK to augment it: `list_wardrobe` (`GET piece?page&limit=12&userId&sort&onlyFavourite=false&detailed=true&generateMetadata=true`, as the web app sends it, empty filters stripped) and `get_wardrobe_piece` (`GET piece/<id>?userId`), both annotated from the ledger, plus `find_saved` (ledger only). The drift check does not cover these two.
+- Edit, archive and delete: not in the web app (it reads only); pieces carry an `archived` flag, so the phone apps have calls for them. Not pursued yet.
+
 ## Open
 
 - **Analytics:** the extension also reports each save to Amplitude. wardrobe-mcp sends no telemetry. It is not part of the API, and Whering sees the same API calls either way. Recommended: leave it out.

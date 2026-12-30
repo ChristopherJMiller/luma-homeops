@@ -55,7 +55,7 @@ spec:
       containers:
         - name: wardrobe-mcp
           # Pinned by digest-bearing tag from wardrobe-mcp's .github/workflows/image.yml.
-          image: ghcr.io/christopherjmiller/wardrobe-mcp:sha-fa202bf@sha256:ff5bdf8b92f695877cbad3db2ba4fc8a00babd371712e9b4c3aadf3ce38ece9f
+          image: ghcr.io/christopherjmiller/wardrobe-mcp:sha-9cf2712@sha256:0f4759719eeb6b4478d94d8c0c36eff41eb32c8d98f3aba83b206eb9647c307e
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -84,6 +84,9 @@ spec:
               value: "150"
             - name: CALL_BUDGET_SECS
               value: "45"
+            # Largest request (base64 images ride in it): 24 MiB, the default.
+            - name: MAX_REQUEST_BYTES
+              value: "25165824"
             - name: RUST_LOG
               value: info
           ports:
@@ -112,10 +115,10 @@ spec:
             requests:
               cpu: 10m
               memory: 32Mi
-            # An image is held in memory while it is checked and uploaded (at
-            # most 15 MB, one at a time).
+            # A request of up to 24 MiB is held while its base64 images are decoded,
+            # then each image (at most 15 MB) while it is checked and uploaded.
             limits:
-              memory: 256Mi
+              memory: 512Mi
       volumes:
         - name: whering
           secret:
