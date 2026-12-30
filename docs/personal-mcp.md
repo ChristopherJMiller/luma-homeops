@@ -96,7 +96,7 @@ Every image is pinned here as `:sha-<short>@sha256:…`. A merged upstream bump 
 |---|---|---|
 | `ghcr.io/christopherjmiller/fastmail-files-mcp` | this repo, `.github/workflows/fastmail-files-mcp-image.yml` | the fork commit pinned in `images/fastmail-files-mcp/source.sh`; the tag is that commit's short sha |
 | `ghcr.io/christopherjmiller/vault-mcp` | the vault-mcp repo, `.github/workflows/image.yml` | push to `main` |
-| `ghcr.io/christopherjmiller/wardrobe-mcp` | the wardrobe-mcp repo, `.github/workflows/image.yml` | push to `main`. The first push (2026-12-30) was refused at the manifest, like fastmail-mcp's, but a re-run published it. An automatic re-pin of the extension fingerprint publishes no image, and needs none |
+| `ghcr.io/christopherjmiller/wardrobe-mcp` | the wardrobe-mcp repo, `.github/workflows/image.yml` | push to `main`. The first push (2026-12-30) was refused at the manifest, like fastmail-mcp's, but a re-run published it. An automatic re-pin of the extension fingerprint (the `extension-drift` workflow) also publishes an image; nothing here needs it, because it changes no call |
 | `ghcr.io/christopherjmiller/mcp-jwt-auth` (admin gate) | this repo, `.github/workflows/mcp-jwt-auth.yml` | `images/mcp-jwt-auth/` |
 
 **Why fastmail-mcp is built here:** GHCR denied the fork's workflow token at the manifest push (2026-12-26, under `fastmail-mcp` and `fastmail-mcp-galaxy`). The fork's own `galaxy-image.yml` still tests and smoke-checks every `galaxy` push but publishes nothing.
