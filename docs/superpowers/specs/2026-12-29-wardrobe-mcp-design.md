@@ -218,6 +218,16 @@ Chris's pipeline is Google Photos, Gemini, Google Drive, his audit, then this se
 - Reads beyond the extension, with Chris's OK to augment it: `list_wardrobe` (`GET piece?page&limit=12&userId&sort&onlyFavourite=false&detailed=true&generateMetadata=true`, as the web app sends it, empty filters stripped) and `get_wardrobe_piece` (`GET piece/<id>?userId`), both annotated from the ledger, plus `find_saved` (ledger only). The drift check does not cover these two.
 - Edit, archive and delete: not in the web app (it reads only); pieces carry an `archived` flag, so the phone apps have calls for them. Not pursued yet.
 
+### Metadata and outfits on this server (step 7): 2026-12-30
+
+Chris's styling assistant ("Aria") needs Gemini's richer description of each piece, but only through this server: the Gemini sheet sits behind Drive, which the server should not authenticate to. The assistant proposed, and Chris chose, a local overlay ahead of editing Whering's own fields (wardrobe-mcp `9c679fd`, then tags and attributes in `8901ea1`, deployed together):
+- `set_piece_metadata` stores a name, seasons, occasions, style tags, materials, fit and notes per piece, by piece id or by the `external_id` it was saved with, so the scheduled audit can sync the sheet by `WRD-` id. Left-out fields are kept, or cleared with `replace` (a sheet sync). Each piece must be in the wardrobe (ledger, last list, or `GET piece/<id>`).
+- `list_wardrobe` and `get_wardrobe_piece` show it; `list_wardrobe` filters by it (reading the whole wardrobe, 30 s cache), and `has_metadata: false` finds pieces the audit has not reached. `get_wardrobe_taxonomy` lists Whering's filter options and the metadata's values with counts.
+- Tags (Chris: "lots of things are lacking tags like collar"): Whering's own tags are often thin, and the list never showed them. Each piece now shows Whering's `tags` (its `attributes` and `styles`) and `fabrics`. The metadata adds `category`, `brand`, `colours`, free `tags`, and `attributes`, garment details by key (`collar`, `neckline`, `sleeve_length`, `pattern`, ...; suggested keys in the schema and the taxonomy), changed key by key. List filters match the metadata or Whering's own fields alike; `attributes` (a value or `*`) and `missing_attributes` (what is left to describe) read the metadata.
+- `create_outfit` / `list_outfits` / `delete_outfit`: outfits of 1 to 20 pieces, kept here only. The id is a hash of the sorted piece ids, so a resent call makes no second outfit.
+- Storage: `/data/overlay.json`, rewritten whole (temporary file, sync, rename); a damaged file stops startup. Never sent to Whering. The PVC has no backup, and only the outfits cannot be rebuilt from the sheet.
+- Whering's own edits, read from the Android app (`com.whering.app` 3.4.485, Flutter): its compiled Dart names `piece/bulk`, `custom_metadata`, `outfit`, `outfit/mass_tag` and a "Change Visibility" action, but the request bodies cannot be read out of the AOT strings. So native edits (privacy above all: every piece saved here is public) would need a probe against the real API, on a test piece, and are not built.
+
 ## Open
 
 - **Analytics:** the extension also reports each save to Amplitude. wardrobe-mcp sends no telemetry. It is not part of the API, and Whering sees the same API calls either way. Recommended: leave it out.

@@ -1,7 +1,8 @@
 ---
 # wardrobe-mcp: saves clothes to Chris's Whering account with the same calls
 # Whering's browser extension makes, for ChatGPT and Claude at /wardrobe/mcp.
-# Source: ChristopherJMiller/wardrobe-mcp (public). Spec:
+# Source: ChristopherJMiller/wardrobe-mcp (public). /data also holds
+# overlay.json: its own piece metadata and outfits (never sent to Whering). Spec:
 # docs/superpowers/specs/2026-12-29-wardrobe-mcp-design.md. Runbook:
 # docs/personal-mcp.md.
 #
@@ -55,7 +56,7 @@ spec:
       containers:
         - name: wardrobe-mcp
           # Pinned by digest-bearing tag from wardrobe-mcp's .github/workflows/image.yml.
-          image: ghcr.io/christopherjmiller/wardrobe-mcp:sha-49e5864@sha256:e5b918b10c10a96daab6adda15360a7cc5a9ac6c04cbcb06b379e7fe3d3cfb69
+          image: ghcr.io/christopherjmiller/wardrobe-mcp:sha-8901ea1@sha256:79d8ce91cc4f37b45e6bc76ea78d010e81708c04a5093f7a1495c35b3139d8ee
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
