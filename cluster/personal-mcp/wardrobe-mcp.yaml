@@ -56,7 +56,7 @@ spec:
       containers:
         - name: wardrobe-mcp
           # Pinned by digest-bearing tag from wardrobe-mcp's .github/workflows/image.yml.
-          image: ghcr.io/christopherjmiller/wardrobe-mcp:sha-8901ea1@sha256:79d8ce91cc4f37b45e6bc76ea78d010e81708c04a5093f7a1495c35b3139d8ee
+          image: ghcr.io/christopherjmiller/wardrobe-mcp:sha-d6ae6cd@sha256:a3361b0f774588daafd829c1ddb4ed459f25345501df48dbabdc13bbc5c468e6
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
