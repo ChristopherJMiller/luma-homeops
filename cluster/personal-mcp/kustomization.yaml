@@ -1,7 +1,7 @@
 ---
 # Chris-only MCP servers, reached from ChatGPT through mcp.chrismiller.xyz:
-#   /fastmail/mcp  fastmail-mcp (complement mode): Fastmail Files, read-only,
-#                  with the Obsidian vault hidden
+#   /fastmail/mcp  fastmail-mcp (complement mode): Fastmail Files, read and
+#                  write, the Obsidian vault's raw files included
 #   /vault/mcp     vault-mcp: the Obsidian vault, guarded writes
 #   /wardrobe/mcp  wardrobe-mcp: saves clothes to Whering as its browser
 #                  extension does (spec 2026-12-29-wardrobe-mcp-design.md)

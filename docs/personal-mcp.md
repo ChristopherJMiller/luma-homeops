@@ -4,7 +4,7 @@ Four private MCP servers, published on `mcp.chrismiller.xyz` next to the family 
 
 | Path | Server | Reaches | Writes |
 |---|---|---|---|
-| `/fastmail/mcp` | **fastmail-mcp** in complement mode: Chris's fork of `MadLlama25/fastmail-mcp`, branch `galaxy` | Fastmail Files over WebDAV, minus the hidden `ObsidianVault` folder, plus PDF text | create, folders, move, overwrite (current etag required), delete into `Trash/fastmail-mcp/` (never an HTTP DELETE) |
+| `/fastmail/mcp` | **fastmail-mcp** in complement mode: Chris's fork of `MadLlama25/fastmail-mcp`, branch `galaxy` | Fastmail Files over WebDAV, `ObsidianVault` included as raw files (since 2027-01-01), plus PDF text | create, folders, move, overwrite (current etag required), delete into `Trash/fastmail-mcp/` (never an HTTP DELETE) |
 | `/vault/mcp` | **vault-mcp**, [`ChristopherJMiller/vault-mcp`](https://github.com/ChristopherJMiller/vault-mcp) | `ObsidianVault` only, as notes, links and Bases rather than files | guarded; on since 2026-12-27 (see "vault-mcp writes") |
 | `/wardrobe/mcp` | **wardrobe-mcp**, [`ChristopherJMiller/wardrobe-mcp`](https://github.com/ChristopherJMiller/wardrobe-mcp) | Chris's Whering account, through the same calls Whering's browser extension makes (a private API); image and product-page fetches on the public internet | adds pieces, wishlist items and moodboard images (from an image URL, base64, or a file attached in ChatGPT), makes folders and moodboards, and lists the wardrobe (Whering web app's read calls); adds and removes Whering's own tags on pieces (`update_wardrobe_items`, a call none of Whering's clients publish, found by trying); keeps its own piece metadata and outfits, never sent to Whering; cannot otherwise edit, archive or delete pieces (see "Whering link") |
 | `/planner/mcp` | **transborder-plan**, port 8081 of the app behind `transborder.chrismiller.xyz` | the travel calendar in its own Postgres | adds, changes and deletes at once, and the app's History can put back what was deleted; going over the Canada limit has to be asked for; confirmation codes can be written, never read |
@@ -52,7 +52,7 @@ For the wardrobe, add a custom connector in Claude's settings, with URL `https:/
 ## Credentials
 
 - **One Fastmail app password per server,** each with Files (WebDAV) scope: `galaxy fastmail-mcp` and `galaxy vault-mcp`. They live in `cluster/personal-mcp/{fastmail,vault}-webdav.secret.yaml` (keys `username`, `password`).
-- **Scope:** Fastmail cannot narrow a Files password to one folder, so both can reach all of Files. The vault is hidden from fastmail-mcp by configuration (below), not by the credential.
+- **Scope:** Fastmail cannot narrow a Files password to one folder, so both can reach all of Files. Since 2027-01-01 fastmail-mcp reaches the vault too (below); hiding it again would be configuration, not the credential.
 - There is no JMAP (mail) token in this namespace.
 - **Temporary, since 2026-12-26:** both Secrets hold the **desktop sync's** app password (the one in `~/.config/rclone/rclone.conf`), reused until Chris creates the two dedicated ones. While that lasts:
   - Revoking it in Fastmail also stops the desktop sync, so to cut off ChatGPT use the Ingress or scale-to-0 lever instead.
@@ -68,9 +68,17 @@ For the wardrobe, add a custom connector in Claude's settings, with URL `https:/
 | wardrobe-mcp's Whering access | sign out of Whering everywhere, or change its password ("Whering link", below) |
 | a ChatGPT connector | delete its Dex static client, then `kubectl -n dex rollout restart deploy/dex` (Dex reads config at startup only) |
 
-## The hidden-path rule (fastmail-mcp)
+## The vault through fastmail-mcp (raw files)
 
-`FASTMAIL_WEBDAV_HIDDEN_PATHS=ObsidianVault`. Listings omit the folder, walks skip it, and direct access answers "This path is not available through this connector." Matching ignores case and percent-encoding. The rule exists so that every vault read and write goes through vault-mcp's safeguards. To expose another folder to vault-mcp only, add it here as well.
+**Not hidden since 2027-01-01**, by Chris's call: ChatGPT sometimes needs raw edits that vault-mcp refuses, such as plugin files and settings under `.obsidian/`, or files that are not notes (`.canvas`, `.base`, a plugin's own data files). The Files connector now lists, reads and writes everything in `ObsidianVault`.
+
+What such an edit keeps and what it skips:
+- **Kept (fastmail-mcp's own rules):** an overwrite needs the file's current etag, so a stale edit is refused; a delete moves into `Trash/fastmail-mcp/<timestamp>/`, never an HTTP DELETE.
+- **Skipped (vault-mcp's guards):** any file type may be written, `.obsidian/` included; content that runs on Chris's devices (a plugin's `main.js`, `dataviewjs`, Templater) is not refused; no prior copy goes to `.trash/vault-mcp/` on overwrite. Prefer vault-mcp for notes.
+- **Sync:** the same-size blind spot (below, gate 1) applies to these edits too. vault-mcp sees them at its next poll (5 min), and its stale-edit check refuses an edit based on a version read before one.
+- **Plugins reach a device only if that device syncs its config folder through Files.** On 2026-12-26 `.obsidian/` on Fastmail held only `bookmarks.json`, so none did. A device that does would run plugin code ChatGPT wrote, including code written because of something ChatGPT read (a web page or an email).
+
+**To hide the vault again:** add `FASTMAIL_WEBDAV_HIDDEN_PATHS` with value `ObsidianVault` to `cluster/personal-mcp/fastmail-mcp.yaml`, commit, push. Listings then omit the folder, walks skip it, and direct access answers "This path is not available through this connector." (matching ignores case and percent-encoding). A narrower rule works too, for example `ObsidianVault/.obsidian/plugins` to keep plugin code out of reach but leave the rest. To keep another folder away from ChatGPT's Files connector, list it the same way (comma-separated).
 
 ## vault-mcp writes
 

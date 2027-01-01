@@ -171,6 +171,8 @@ Rust, using `rmcp` with Streamable HTTP, and a Nix flake plus publish workflow o
 
 ### 5.3 The hidden-path option (fastmail-mcp)
 
+> **2027-01-01:** the vault is no longer hidden. Chris's call: ChatGPT needs raw edits vault-mcp refuses (plugin files, `.obsidian/`). The option stays in the fork and is off here; `docs/personal-mcp.md` says what those edits skip and how to hide the vault again.
+
 `FASTMAIL_WEBDAV_HIDDEN_PATHS` is a comma-separated list of paths relative to the WebDAV base, for example `ObsidianVault`. It is enforced **in path resolution, for every operation**, not in each tool:
 
 - **Matching** is on normalised segments: percent-decoded, NFC, case-folded. Fastmail Files is case-insensitive in practice (the sync runs `--fix-case`).

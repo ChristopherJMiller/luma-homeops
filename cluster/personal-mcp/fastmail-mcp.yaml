@@ -11,8 +11,12 @@
 #
 # Only the `files` groups are on: ChatGPT's official Fastmail connector
 # already covers mail, calendars and contacts, so this pod holds no JMAP token.
-# The Obsidian vault is hidden from it (FASTMAIL_WEBDAV_HIDDEN_PATHS) so every
-# vault read and write goes through vault-mcp's safeguards instead.
+# The Obsidian vault is NOT hidden from it (since 2027-01-01, by Chris's call),
+# so ChatGPT can edit the vault's raw files, .obsidian/ and plugin files
+# included, which vault-mcp refuses. Such edits skip vault-mcp's guards: any
+# file type, code included, and no prior copy kept on overwrite (the etag check
+# and delete-into-trash still apply). To hide it again, set
+# FASTMAIL_WEBDAV_HIDDEN_PATHS=ObsidianVault (docs/personal-mcp.md).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -55,8 +59,6 @@ spec:
               value: files,files-write
             - name: FASTMAIL_WEBDAV_URL
               value: https://myfiles.fastmail.com/
-            - name: FASTMAIL_WEBDAV_HIDDEN_PATHS
-              value: ObsidianVault
             - name: FASTMAIL_WEBDAV_USERNAME
               valueFrom:
                 secretKeyRef: {name: fastmail-webdav, key: username}
