@@ -1,0 +1,22 @@
+---
+# recipes.chrismiller.xyz. No auth middleware, deliberately: Tandoor is its own
+# Dex client and admits a sign-in only with one of its invite links (the
+# "Native OIDC, no gate" pattern in docs/auth.md). Wildcard DNS and the wildcard
+# certificate cover the host, so there is no TLS section.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tandoor
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: recipes.chrismiller.xyz
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: tandoor
+                port:
+                  number: 80

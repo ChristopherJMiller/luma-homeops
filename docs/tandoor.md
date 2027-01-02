@@ -25,9 +25,12 @@ An invite link is single-use unless it is made reusable. Never make a reusable o
 **To remove someone:** remove them from the space in Tandoor's space settings, or deactivate the user in Django admin (`/admin/`). Dex has no per-app list to edit.
 
 **Bootstrap** (done once on 2027-01-01, kept for a rebuild):
-1. Deploy without the Ingress. The `/setup/` page lets anyone create the first admin while no user exists, so it must not be public.
-2. In the pod, create an unusable-password superuser, a space, and a one-day admin invite: `kubectl -n tandoor exec deploy/tandoor -- /opt/recipes/venv/bin/python manage.py shell` (the commands are in the 2027-01-01 commit message).
-3. Add the Ingress. Chris opens the invite and signs in through Dex. Then mark his user `is_superuser` and `is_staff` from the same shell, make him the space's `created_by`, and delete the bootstrap user.
+1. Deploy without the Ingress. While no user exists, `/setup/` lets anyone create the first admin, so it must not be public.
+2. In the pod (`kubectl -n tandoor exec -i deploy/tandoor -- sh -c 'export SECRET_KEY=$(cat $SECRET_KEY_FILE) SOCIALACCOUNT_PROVIDERS=$(cat $SOCIALACCOUNT_PROVIDERS_FILE); cd /opt/recipes && venv/bin/python manage.py shell'`), create an inactive `bootstrap` user with an unusable password, its space "Home" (`create_space_for_user`), the household "Home", and a one-day admin `InviteLink` for that space and household.
+3. Add the Ingress. Chris opens `/invite/<uuid>` and signs in through Dex.
+4. From the same shell: make Chris `is_superuser` and `is_staff` and the space's `created_by`, delete the empty personal space his sign-up also created, and delete `bootstrap`.
+
+**Pick the household "Home" on every invite.** Pantry locations belong to a household, so a member outside it does not share the pantry or the "what can I make" results.
 
 ## Upgrades
 

@@ -17,6 +17,7 @@ resources:
   - netpol.yaml
   - restic-networkpolicy.yaml
   - restic-cronjob.yaml
+  - ingress.yaml
 patches:
   - target: {kind: SealedSecret, name: patroni-restapi}
     patch: |- # fail-closed dependency of every Spilo pod (D7): never prune it
