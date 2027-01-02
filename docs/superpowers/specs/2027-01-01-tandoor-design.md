@@ -1,6 +1,6 @@
 # Tandoor recipes for the household, and tandoor-mcp for Chris — design
 
-Status: **signed off 2027-01-01** (stage 1 go; host `recipes.chrismiller.xyz`; Tandoor AI off). **Stage 1 deployed 2027-01-01**: Chris signed in through Dex and owns the space "Home"; the first dump and restic snapshot succeeded. Still to check: phone sign-in, an un-invited account refused, a household member's invite, URL import.
+Status: **signed off 2027-01-01** (stage 1 go; host `recipes.chrismiller.xyz`; Tandoor AI off). **Stage 1 deployed 2027-01-01**: Chris signed in through Dex and owns the space "Home"; the first dump and restic snapshot succeeded. Still to check: phone sign-in, an un-invited account refused, a household member's invite, URL import. **Stage 2 passed 2027-01-01** (§4). Stage 3 waits for those checks.
 
 ## 1. Goal and decisions so far
 
@@ -109,6 +109,10 @@ The password comes from the operator's Secret through `POSTGRES_PASSWORD`. `SECR
 **Audit every call against the 2.7.12 OpenAPI schema.** Send whole objects on PATCH: Cliftonz filed several 500s in 2026-11, for example a meal-plan PATCH without `servings`.
 
 **Stage 2 gate:** the tests and a live run against the real Tandoor on throwaway items (a test recipe and a test inventory location), which are then deleted.
+
+**Stage 2 passed 2027-01-01** (tandoor-mcp `603f726`, image `ghcr.io/christopherjmiller/tandoor-mcp:sha-603f726@sha256:3c4b3e79380a8ed0868742e2b05955d36272d741c2310b4c875247e676ed0601`): 21 tools; 16 unit and 13 end-to-end tests against a fake Tandoor; and `tests/live.rs`, which drove every writing tool against recipes.chrismiller.xyz on items named `mcplive…` and deleted them all, new units and keywords included. It ran on a one-day token for chris, minted in the pod with Chris's OK, and deleted afterwards. The live run found two things the fake had not:
+- 2.7.12's `PUT /api/recipe/{id}/shopping/` answers 500 whenever it is given ingredient ids. `shop_for_recipe` now does what the web app does: a shopping-list recipe, then `bulk_create_entries`.
+- Units are created by name, so "piece" would land next to the space's "pcs" (from the open-data import). Dry runs now report `new_units`, and a bought item without a unit is booked in the space's own count unit.
 
 ## 5. Stage 3: wire into personal-mcp (`/recipes/mcp`)
 
