@@ -32,6 +32,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        # Makes the 0400 token file group-readable for the non-root user.
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
