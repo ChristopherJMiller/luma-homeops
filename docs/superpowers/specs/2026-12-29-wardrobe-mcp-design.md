@@ -236,6 +236,13 @@ ChatGPT found 13 collared pieces missing the generic `collar` tag and could fix 
 - `update_wardrobe_items`: up to 25 pieces, tags to add and remove (20 each), every item checked first, each piece read, sent only when its list changes, and checked against the answer; a second apart, 40 s a call, `dry_run`. Annotated destructive (it can remove tags). Pieces now show `tags` as the app does (attributes only) and `styles` beside them, since a removed style stays in `styles`.
 - Not covered: styles, category, colours, fabrics, privacy, archive and delete. Each would be another probe. Privacy is the useful one (every piece is public).
 
+### Native category, style, colour and fabric edits (step 9): stopped 2027-01-01
+
+Chris asked for native edits of category, style, colour and fabric. A probe on a new throwaway piece (`2hr9Ng3SqGxvCL50FN48`) sent one `PATCH piece/<id>` with objects (`{"probe": 1}`) in `tax`, `piece_category`, `piece_subcategory`, `colours`, `fabric`, `styles` and `piece_style`, to see which fields Whering keeps. Whering stored at least one unchecked. From then on every read of that piece, and `GET piece` (the whole wardrobe list), answered 500, in the phone app too. The piece could not be patched or deleted through the API. Chris allowed a repair through Firestore with his own credentials, but Whering's rules refuse a client's read of the document (403 on `pieces/<id>`, `users/<uid>/pieces/<id>`, `piece/<id>` and `users/<uid>/wardrobe/<id>`). Only Whering support can remove the piece.
+
+- **The lesson:** send Whering only fields in the exact shape its own pieces have. It does not validate a PATCH, and one bad value breaks the list for every client.
+- **Not built:** native edits beyond tags. The overlay's metadata keeps covering category, style, colour and fabric.
+
 ## Open
 
 - **Analytics:** the extension also reports each save to Amplitude. wardrobe-mcp sends no telemetry. It is not part of the API, and Whering sees the same API calls either way. Recommended: leave it out.

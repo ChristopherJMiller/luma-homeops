@@ -48,11 +48,13 @@ Before merging:
 
 ## ChatGPT and Claude (tandoor-mcp)
 
-Chris's ChatGPT and Claude reach Tandoor through **tandoor-mcp** at `https://mcp.chrismiller.xyz/recipes/mcp` (Dex client `chatgpt-recipes`, Chris only). It handles the pantry, "what can I make" (Tandoor's own `makenow`, ranked toward food that expires soon), meal plans, recipes, URL import, the cooking log and shopping. The household is not on it; they use the web app. How to connect, the token, alerts and revoking: `docs/personal-mcp.md`, "Tandoor token".
+Chris's ChatGPT and Claude reach Tandoor through **tandoor-mcp** at `https://mcp.chrismiller.xyz/recipes/mcp` (Dex client `chatgpt-recipes`, Chris only). It handles the pantry, "what can I make" (Tandoor's own `makenow`, ranked toward food that expires soon), meal plans, recipes (with editing), URL import, the cooking log, shopping, nutrition (from USDA FoodData Central and Open Food Facts) and the food catalog (replacing, merging and deleting duplicate foods and units). The household is not on it; they use the web app. How to connect, the token, alerts and revoking: `docs/personal-mcp.md`, "Tandoor token".
 
 - **It acts as Chris**, with his API token (Settings → API shows it, expiring 2037-01-01). Its changes show in Tandoor as his.
 - **It goes through Traefik** by the public URL, like a browser, so nothing in this namespace's NetworkPolicy admits it.
-- **After a Tandoor bump,** run tandoor-mcp's live test (`tests/live.rs`; the README says how) with a short-lived token. 2.7.12 already had one API call that answered 500 on valid input.
+- **After a Tandoor bump,** run tandoor-mcp's live test (`tests/live.rs`; the README says how) with a short-lived token. 2.7.12 already had one API call that answered 500 on valid input. `LIVE_SKIP_SOURCES=1` leaves USDA out when its quota is spent. The read-only acceptance on recipe 5 (README) reads a real recipe and fails if anything changed.
+- **Nutrition:** the space has property types for calories, protein, fat and carbohydrates only. Saturated fat, fiber, sugars, sodium and cholesterol need types first (`add_nutrient_types`, or Tandoor's Property Types page), then the foods' values. Tandoor sums a recipe from its foods' values per reference amount, and a food without a value or a conversion for the recipe's unit counts as nothing: its totals are a lower bound. tandoor-mcp says which, and fills values only from a clear USDA match or a barcode, never a 0 for a nutrient the source lacks. Tandoor's own "FDC" button overwrites a food's values and writes 0 for every nutrient the entry lacks: do not use it on a food with values.
+- **Merges cannot be undone.** Tandoor's merge moves every use of a food or unit to the target and deletes the source, with its values and conversions. tandoor-mcp's `merge_foods` copies what the target lacks first; the web app's merge does not.
 
 ## Things to know
 

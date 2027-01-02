@@ -39,7 +39,7 @@ spec:
       containers:
         - name: tandoor-mcp
           # Pinned by digest-bearing tag from tandoor-mcp's .github/workflows/image.yml.
-          image: ghcr.io/christopherjmiller/tandoor-mcp:sha-43f8c0d@sha256:a323722f06a19b88393ca82a13d91e223e715f2da2e2040f44ff2d19226847b2
+          image: ghcr.io/christopherjmiller/tandoor-mcp:sha-ab5ebd4@sha256:1ee44a535767c0efaaa5452087818480464230fc52bb2ac241a8249768333f58
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

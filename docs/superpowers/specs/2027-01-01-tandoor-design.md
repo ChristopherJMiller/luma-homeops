@@ -134,6 +134,18 @@ The runbook's "Adding another Chris-only server" list:
 
 **Stage 3 deployed 2027-01-01** (homeops `e61d2eb7`, `f6928c9c`): Dex client `chatgpt-recipes`, the admin gate, the gateway and Ingress path, and Deployment `tandoor-mcp` pinned `sha-486e57a:efb9db96…`. Its Tandoor API token (chris, `read write`) was minted in the pod with Chris's OK and expires 2037-01-01; Tandoor requires an expiry, and `TandoorMcpTokenRefused` catches a revoked one. The first pod could not read the 0400 token file without `fsGroup`; fixed in `f6928c9c`. Checked: the start log says Tandoor accepts the token, Dex sends `chatgpt-recipes` on to Google and refuses an unknown client, `/recipes/mcp` answers 401 with its own resource metadata, and Prometheus scrapes it with `tandoor_mcp_token_ok` 1. Still to do: the gate above.
 
+## 5a. Stage 4: nutrition, editing and planning (tandoor-mcp `5fa6d61`..`ab5ebd4`)
+
+Chris asked for nutrition support and pasted five rounds from his ChatGPT (2027-01-01): nutrition fields and USDA, Open Food Facts and barcodes, recipe editing and duplicate consolidation, enrichment when a recipe is made, and nutrition-aware planning. All five are built:
+
+- **Nutrition** (`get_food`, `update_food`, `add_nutrient_types`, `search_usda_foods`, `import_usda_food`, `audit_food_properties`, `get_recipe` with its sums): USDA is read directly, not through Tandoor's FDC import, which overwrites a food's values and writes 0 for every nutrient an entry lacks. An unknown value stays null; a cup or piece becomes grams only from that food's own portions or conversions.
+- **Products** (`find_product`, `import_product`): Open Food Facts by barcode or name, else USDA's branded foods. UPC-A is read as its EAN-13.
+- **Editing and tidying** (`update_recipe`, `edit_recipe_ingredients`, `replace_food`, `merge_foods`, `merge_units`, `delete_food`): Tandoor's merge deletes the source's values and conversions, so `merge_foods` copies what the target lacks first.
+- **Enrichment** (`enrich_recipe_nutrition`; `create_recipe` and `import_recipe_from_url` with `match_existing_foods` and `enrich`): a USDA entry is taken only when every word of the food's name is in it, half its words are the name's and nothing else comes close; otherwise candidates come back.
+- **Planning** (`plan_nutrition`, `suggest_recipes_for_nutrition`, `recommend_groceries`): they only read. An incomplete sum is a lower bound throughout.
+
+Checked: unit and end-to-end tests against a fake Tandoor, USDA and OFF; the live test on throwaway items (editing, merges, planning, cleaned up), and the read-only acceptance on recipe 5 (15 ingredients, 12 without a category, nothing changed). The USDA part of the live test waits on quota: `DEMO_KEY` allows 10 calls an hour for galaxy's WAN address, and an FDC key needs Chris's sign-up.
+
 ## 6. Rollback
 
 - **Stage 1** is a new namespace and a Dex client. Removing the Argo app needs Chris's OK (S4): it deletes PVCs, although reclaim is Retain. Dex: remove the client and restart Dex.
