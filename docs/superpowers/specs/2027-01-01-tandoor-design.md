@@ -144,7 +144,7 @@ Chris asked for nutrition support and pasted five rounds from his ChatGPT (2027-
 - **Enrichment** (`enrich_recipe_nutrition`; `create_recipe` and `import_recipe_from_url` with `match_existing_foods` and `enrich`): a USDA entry is taken only when every word of the food's name is in it, half its words are the name's and nothing else comes close; otherwise candidates come back.
 - **Planning** (`plan_nutrition`, `suggest_recipes_for_nutrition`, `recommend_groceries`): they only read. An incomplete sum is a lower bound throughout.
 
-Checked: unit and end-to-end tests against a fake Tandoor, USDA and OFF; the live test on throwaway items (editing, merges, planning, cleaned up), and the read-only acceptance on recipe 5 (15 ingredients, 12 without a category, nothing changed). The USDA part of the live test waits on quota: `DEMO_KEY` allows 10 calls an hour for galaxy's WAN address, and an FDC key needs Chris's sign-up.
+Checked: unit and end-to-end tests against a fake Tandoor, USDA and OFF; the live test on throwaway items (editing, merges, planning, cleaned up), and the read-only acceptance on recipe 5 (15 ingredients, 12 without a category, nothing changed). USDA runs on Chris's api.data.gov key since 2027-01-02 (`DEMO_KEY` allowed 10 calls an hour for galaxy's WAN address).
 
 ## 6. Rollback
 

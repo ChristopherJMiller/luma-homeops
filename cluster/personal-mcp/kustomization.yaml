@@ -31,6 +31,7 @@ resources:
   - wardrobe-mcp.yaml
   # Chris's Tandoor API token (read write) and the server.
   - tandoor-token.yaml
+  - tandoor-fdc-key.yaml
   - tandoor-mcp.yaml
 # Default-deny, DNS, and egress to the internet on 80/443 only (Fastmail,
 # Whering and the image hosts it saves from, plus Dex's public issuer for token

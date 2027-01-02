@@ -1,0 +1,14 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: tandoor-fdc-key
+  namespace: personal-mcp
+spec:
+  encryptedData:
+    key: AgA/dsEff6wb26Ho3Tjmq/ZoEtYHunrHfouzy7VWpKrcGIc1t+ELjeNC1XcmYz5ikq4kK+n97PYujmEs0Iiz6B6mEBa2Pc4A43J1QQ9ZcwtR2cdpCq/wQ4VePjl+KPkObm+AL8qh1bsylLobQL2aXdo44FlRFWHFGA4TugjRYIaOgy8sG/BYIJXnEdXUzWAVIpVN5sgRyqZHpOmcnckNJ7iwh04B+9EjvRq6i/kNob7uBq90rgsYh2gHxYclXluDXDpLnRi4rbWymMGjO9K54vMh2pXJwTp4lWvt9+mPPvWkm0Al3B8kwMP6zGIwtBWrfj+Css5dj05177bvb92KYSiMBXjTreH2Rxl6SuI9p5Y2c4AV9pKbxihcpm3MUYWWY/AAuyIhKhxMAaJTsbhblsJTVVkj7/kUpftqP23idmhi2S1vpdGcqpoqGwhDXkHmzhBR40cEf9tK6CnPbUoUERRFHJv8+DqDT9Lr+mBke3WMeU20BX5WrHoDPILCHg6qVBO7DXxzgN0qPNMDDvZNBrdENTBRDurk85IZ515j8fvAqcBNP/KD+l3+dW9YQ5IW/ZTFyiT2kqkhr9vHJw0hU083qAFZGiu9nPPW2MdfY8ugL01SbLmIHtAcqLr9r7Fgu39v9y/M/58I0p3s4PJUsifq/6DQAD2YBaOg45VUkDQAsl7hIMW2KyP93ldl0JfRgdJC6EBDbihKEG8Zwr/UwcqMwjGEAi4he4Npnmu3omhp/pa5K76t95j5
+  template:
+    metadata:
+      name: tandoor-fdc-key
+      namespace: personal-mcp
+    type: Opaque

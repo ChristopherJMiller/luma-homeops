@@ -58,6 +58,11 @@ spec:
               value: https://recipes.chrismiller.xyz
             - name: TANDOOR_TOKEN_FILE
               value: /etc/personal-mcp/tandoor/token
+            # USDA FoodData Central: Chris's api.data.gov key (3600 calls an
+            # hour; DEMO_KEY allows 10 for the WAN address). The server refuses
+            # to start if this names a missing file, so the Secret comes with it.
+            - name: FDC_API_KEY_FILE
+              value: /etc/personal-mcp/fdc/key
             # "Today", days to expiry and meal-plan dates are the household's.
             - name: TIMEZONE
               value: America/Los_Angeles
@@ -69,6 +74,9 @@ spec:
           volumeMounts:
             - name: tandoor
               mountPath: /etc/personal-mcp/tandoor
+              readOnly: true
+            - name: fdc-key
+              mountPath: /etc/personal-mcp/fdc
               readOnly: true
             - name: allowed-emails
               mountPath: /etc/personal-mcp/allowed
@@ -98,6 +106,12 @@ spec:
             defaultMode: 0400
             items:
               - {key: token, path: token}
+        - name: fdc-key
+          secret:
+            secretName: tandoor-fdc-key
+            defaultMode: 0400
+            items:
+              - {key: key, path: key}
         - name: allowed-emails
           secret:
             secretName: allowed-emails
