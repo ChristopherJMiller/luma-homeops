@@ -37,7 +37,7 @@ spec:
         - podSelector:
             matchLabels:
               application: spilo
-              cluster-name: acid-tandoor
+              galaxy: acid-tandoor # this operator's cluster_name_label
       ports:
         - {protocol: TCP, port: 5432}
     - to:

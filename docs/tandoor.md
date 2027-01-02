@@ -36,7 +36,7 @@ Renovate opens a PR for each new `vabene1111/recipes` version and **never autome
 Before merging:
 1. Read the release notes for every version in the range (github.com/TandoorRecipes/recipes/releases).
 2. Take a manual dump: `kubectl -n tandoor create job --from=cronjob/logical-backup-acid-tandoor pre-upgrade-$(date +%Y%m%d)`, and wait for it to finish.
-3. Merge. The pod is `Recreate`: down for a minute or two while it migrates.
+. **Read the start log.** Tandoor's `boot.sh` carries on when `migrate` fails, and starts gunicorn on a broken schema. `kubectl -n tandoor logs deploy/tandoor | sed -n "/Migrating database/,/Collecting static/p"` must show migrations, not `SystemCheckError` or a traceback (the first start on 2027-01-01 hit `SOCIALACCOUNT_ONLY requires ACCOUNT_EMAIL_VERIFICATION = 'none'`).
 
 ## Backups
 

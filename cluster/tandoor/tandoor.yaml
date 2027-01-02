@@ -55,6 +55,9 @@ spec:
               value: "8080"
             - name: TZ
               value: America/Los_Angeles
+            # gunicorn keeps its control socket under HOME, which is / for nobody.
+            - name: HOME
+              value: /tmp
             - name: GUNICORN_WORKERS
               value: "2"
             - name: ALLOWED_HOSTS
@@ -73,6 +76,10 @@ spec:
               value: /etc/tandoor/socialaccount-providers
             - name: SOCIALACCOUNT_ONLY
               value: "1"
+            # allauth refuses SOCIALACCOUNT_ONLY otherwise (a system check, which
+            # stops `migrate`). Dex owns the addresses; no mail is ever sent.
+            - name: ACCOUNT_EMAIL_VERIFICATION
+              value: none
             - name: ENABLE_SIGNUP
               value: "0"
             - name: SOCIAL_DEFAULT_ACCESS
@@ -113,25 +120,27 @@ spec:
           # Django refuses a Host it does not know (400), so every probe names it.
           startupProbe:
             httpGet:
-              path: /
+              path: /manifest.json # no sign-in, no redirect; still nginx, gunicorn and Django
               port: http
               httpHeaders:
                 - {name: Host, value: recipes.chrismiller.xyz}
                 - {name: X-Forwarded-Proto, value: https}
             # The first start migrates an empty database and collects static files.
             periodSeconds: 10
+            timeoutSeconds: 5
             failureThreshold: 90
           readinessProbe:
             httpGet:
-              path: /
+              path: /manifest.json # no sign-in, no redirect; still nginx, gunicorn and Django
               port: http
               httpHeaders:
                 - {name: Host, value: recipes.chrismiller.xyz}
                 - {name: X-Forwarded-Proto, value: https}
             periodSeconds: 15
+            timeoutSeconds: 5
           livenessProbe:
             httpGet:
-              path: /
+              path: /manifest.json # no sign-in, no redirect; still nginx, gunicorn and Django
               port: http
               httpHeaders:
                 - {name: Host, value: recipes.chrismiller.xyz}
