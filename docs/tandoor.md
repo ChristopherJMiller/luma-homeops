@@ -28,7 +28,7 @@ An invite link is single-use unless it is made reusable. Never make a reusable o
 1. Deploy without the Ingress. While no user exists, `/setup/` lets anyone create the first admin, so it must not be public.
 2. In the pod (`kubectl -n tandoor exec -i deploy/tandoor -- sh -c 'export SECRET_KEY=$(cat $SECRET_KEY_FILE) SOCIALACCOUNT_PROVIDERS=$(cat $SOCIALACCOUNT_PROVIDERS_FILE); cd /opt/recipes && venv/bin/python manage.py shell'`), create an inactive `bootstrap` user with an unusable password, its space "Home" (`create_space_for_user`), the household "Home", and a one-day admin `InviteLink` for that space and household.
 3. Add the Ingress. Chris opens `/invite/<uuid>` and signs in through Dex.
-4. From the same shell: make Chris `is_superuser` and `is_staff` and the space's `created_by`, delete the empty personal space his sign-up also created, and delete `bootstrap`.
+4. From the same shell: make Chris `is_superuser` and `is_staff` and the space's `created_by`, delete the empty personal space his sign-up also created, move the used invite's `created_by` to him (it protects its creator from deletion), and delete `bootstrap`. Until the space's `created_by` is Chris, saving the space settings fails with 403.
 
 **Pick the household "Home" on every invite.** Pantry locations belong to a household, so a member outside it does not share the pantry or the "what can I make" results.
 
@@ -53,3 +53,6 @@ Before merging:
 - **Photos under `/media` are served without a sign-in check** (upstream's design: nginx serves them, and the names are random).
 - **No official mobile app.** The web app works on phones and can be added to the home screen.
 - **Probes send `Host: recipes.chrismiller.xyz`**: Django answers 400 to a Host it does not know.
+- **The first sign-in through an invite can end on an error page** ("Something went wrong during logging in using the selected provider…") although the account was created: Chris's did on 2027-01-01, because the browser's next requests went out without the new session cookie. Opening the site again signs them in. Check with `UserSpace` in the shell before sending a second invite.
+- **Every sign-up also creates an empty personal space** ("<name>'s Space", inactive) next to the invited one (`social_adapter.save_user`). Harmless; delete it in Django admin if it confuses the space switcher.
+- **`/setup/` answers 500 once a user exists.** That is the closed branch: upstream redirects to a URL name that headless mode does not have. It fails closed.

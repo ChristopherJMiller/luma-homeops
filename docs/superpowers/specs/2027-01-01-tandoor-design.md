@@ -1,6 +1,6 @@
 # Tandoor recipes for the household, and tandoor-mcp for Chris — design
 
-Status: **signed off 2027-01-01** (stage 1 go; host `recipes.chrismiller.xyz`; Tandoor AI off).
+Status: **signed off 2027-01-01** (stage 1 go; host `recipes.chrismiller.xyz`; Tandoor AI off). **Stage 1 deployed 2027-01-01**: Chris signed in through Dex and owns the space "Home"; the first dump and restic snapshot succeeded. Still to check: phone sign-in, an un-invited account refused, a household member's invite, URL import.
 
 ## 1. Goal and decisions so far
 
