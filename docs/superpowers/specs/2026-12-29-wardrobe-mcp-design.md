@@ -240,6 +240,14 @@ ChatGPT found 13 collared pieces missing the generic `collar` tag and could fix 
 
 Chris asked for native edits of category, style, colour and fabric. A probe on a new throwaway piece (`2hr9Ng3SqGxvCL50FN48`) sent one `PATCH piece/<id>` with objects (`{"probe": 1}`) in `tax`, `piece_category`, `piece_subcategory`, `colours`, `fabric`, `styles` and `piece_style`, to see which fields Whering keeps. Whering stored at least one unchecked. From then on every read of that piece, and `GET piece` (the whole wardrobe list), answered 500, in the phone app too. The piece could not be patched or deleted through the API. Chris allowed a repair through Firestore with his own credentials, but Whering's rules refuse a client's read of the document (403 on `pieces/<id>`, `users/<uid>/pieces/<id>`, `piece/<id>` and `users/<uid>/wardrobe/<id>`). Only Whering support can remove the piece.
 
+Chris asked again on 2027-01-02, with the 500s still there. What was tried, all from his account:
+- **Firestore:** the phone app (Flutter) has no Firestore SDK, only auth, messaging, analytics and remote config, and the web app and extension only call the REST API. Firestore is Whering's server's alone, and its rules refuse clients (403).
+- **Every call by id** (`GET`, `PATCH` with the fields in their normal shape, `DELETE` of `piece/<id>`) answers 500: the server reads the piece before it writes.
+- **Create under the id:** the app reserves ids with `GET ids/reserve?entity_type=pieces` (Firestore ids), and `POST piece` with `{image_url, id}` does create a piece under that id (tried on a new test piece, deleted after). A second `POST` with an existing id answers 500 and leaves the piece as it was: the server creates, never overwrites.
+- **Not tried:** guessing a bulk delete by id list (the app has `delete_pieces_cubit`, shape unknown). A wrong shape on a delete-by-list call could reach other pieces; not worth it for a test piece.
+
+A note for Whering support is drafted (in the session scratchpad; Chris sends it).
+
 - **The lesson:** send Whering only fields in the exact shape its own pieces have. It does not validate a PATCH, and one bad value breaks the list for every client.
 - **Not built:** native edits beyond tags. The overlay's metadata keeps covering category, style, colour and fabric.
 
