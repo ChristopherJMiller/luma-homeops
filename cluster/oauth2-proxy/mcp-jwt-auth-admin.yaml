@@ -1,7 +1,7 @@
 ---
 # The ADMIN gate for the private MCP servers: /fastmail/mcp, /vault/mcp,
-# /wardrobe/mcp and /planner/mcp on mcp.chrismiller.xyz (cluster/personal-mcp and
-# cluster/transborder-plan, runbook docs/personal-mcp.md).
+# /wardrobe/mcp, /recipes/mcp and /planner/mcp on mcp.chrismiller.xyz
+# (cluster/personal-mcp and cluster/transborder-plan, runbook docs/personal-mcp.md).
 # Same image as mcp-jwt-auth.yaml, run in its second mode.
 #
 # Two differences from the family gate, both deliberate:
@@ -62,12 +62,12 @@ spec:
             - name: PUBLIC_BASE_URL
               value: https://mcp.chrismiller.xyz
             - name: MCP_RESOURCES
-              value: /fastmail/mcp,/vault/mcp,/wardrobe/mcp,/planner/mcp
+              value: /fastmail/mcp,/vault/mcp,/wardrobe/mcp,/recipes/mcp,/planner/mcp
             # Adding a path means a line here, an MCP_RESOURCES entry, a Dex
             # client and a path on the mcp-gateway-admin Ingress. Startup fails
             # if any resource lacks a client.
             - name: RESOURCE_CLIENTS
-              value: /fastmail/mcp=chatgpt-files,/vault/mcp=chatgpt-vault,/wardrobe/mcp=chatgpt-wardrobe,/planner/mcp=chatgpt-planner
+              value: /fastmail/mcp=chatgpt-files,/vault/mcp=chatgpt-vault,/wardrobe/mcp=chatgpt-wardrobe,/recipes/mcp=chatgpt-recipes,/planner/mcp=chatgpt-planner
           ports:
             - name: http
               containerPort: 4181

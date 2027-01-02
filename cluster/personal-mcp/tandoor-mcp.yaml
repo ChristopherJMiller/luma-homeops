@@ -1,0 +1,189 @@
+---
+# tandoor-mcp: the household's Tandoor (recipes.chrismiller.xyz, cluster/tandoor)
+# for ChatGPT and Claude at /recipes/mcp: pantry, "what can I make", meal
+# plans, recipes, URL import, the cooking log and shopping. Chris only; the
+# household uses Tandoor's own web app. Source: ChristopherJMiller/tandoor-mcp
+# (public). Spec: docs/superpowers/specs/2027-01-01-tandoor-design.md. Runbook:
+# docs/personal-mcp.md ("Tandoor token") and docs/tandoor.md.
+#
+# It acts in Tandoor as Chris, with an API token of his (scope read write,
+# tandoor-token.secret.yaml). It reaches Tandoor through the public URL (the
+# WAN hairpin on 443, allowed by egress-internet-web), never the Service, so
+# Traefik stays Tandoor's only door. No state: writes go straight to Tandoor.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tandoor-mcp
+  namespace: personal-mcp
+  labels:
+    app.kubernetes.io/name: tandoor-mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tandoor-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tandoor-mcp
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tandoor-mcp
+          # Pinned by digest-bearing tag from tandoor-mcp's .github/workflows/image.yml.
+          image: ghcr.io/christopherjmiller/tandoor-mcp:sha-486e57a@sha256:efb9db96cb1fe269dca753860a134c61d0c733dcae89cdeba6d8612d1d444058
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: BIND_ADDR
+              value: 0.0.0.0:8080
+            - name: OIDC_ISSUER
+              value: https://dex.chrismiller.xyz
+            - name: EXPECTED_CLIENT_ID
+              value: chatgpt-recipes
+            - name: ALLOWED_EMAILS_FILE
+              value: /etc/personal-mcp/allowed/emails
+            - name: TANDOOR_URL
+              value: https://recipes.chrismiller.xyz
+            - name: TANDOOR_TOKEN_FILE
+              value: /etc/personal-mcp/tandoor/token
+            # "Today", days to expiry and meal-plan dates are the household's.
+            - name: TIMEZONE
+              value: America/Los_Angeles
+            - name: RUST_LOG
+              value: info
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: tandoor
+              mountPath: /etc/personal-mcp/tandoor
+              readOnly: true
+            - name: allowed-emails
+              mountPath: /etc/personal-mcp/allowed
+              readOnly: true
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            # Requests are at most 1 MiB (MAX_REQUEST_BYTES default); listings
+            # are capped at 2000 items.
+            limits:
+              memory: 256Mi
+      volumes:
+        - name: tandoor
+          secret:
+            secretName: tandoor-token
+            defaultMode: 0400
+            items:
+              - {key: token, path: token}
+        - name: allowed-emails
+          secret:
+            secretName: allowed-emails
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tandoor-mcp
+  namespace: personal-mcp
+  labels:
+    app.kubernetes.io/name: tandoor-mcp
+spec:
+  selector:
+    app.kubernetes.io/name: tandoor-mcp
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# Prometheus (namespace prometheus) scrapes /metrics on the HTTP port. Only this
+# pod, only that port; /mcp on the same port still needs a token.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tandoor-mcp-scrape
+  namespace: personal-mcp
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tandoor-mcp
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: prometheus
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+# Without `release: prometheus` the monitor exists and collects nothing, silently.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: tandoor-mcp
+  namespace: personal-mcp
+  labels:
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tandoor-mcp
+  namespaceSelector:
+    matchNames: [personal-mcp]
+  endpoints:
+    - port: http
+      path: /metrics
+      scheme: http
+      interval: 60s
+---
+# Names avoid Volume/Storage/Ceph/Disk so they route to homelab-default.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: tandoor-mcp-alerts
+  namespace: personal-mcp
+  labels:
+    release: prometheus
+spec:
+  groups:
+    - name: tandoor-mcp
+      rules:
+        - alert: TandoorMcpDown
+          expr: |
+            absent(up{namespace="personal-mcp", service="tandoor-mcp"} == 1)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "tandoor-mcp (personal-mcp) has been unreachable for 15 minutes"
+            description: "Prometheus can't scrape tandoor-mcp. See docs/personal-mcp.md."
+        - alert: TandoorMcpTokenRefused
+          # Checked at start, hourly and on every call: Tandoor answered 401 to
+          # the API token (revoked in Tandoor, or past its expiry).
+          expr: |
+            tandoor_mcp_token_ok{namespace="personal-mcp"} == 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "tandoor-mcp: Tandoor refuses its API token"
+            description: "Make a new token and reseal it: docs/personal-mcp.md, \"Tandoor token\"."

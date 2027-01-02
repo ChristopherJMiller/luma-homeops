@@ -59,6 +59,11 @@ proxy:
       url: http://wardrobe-mcp.personal-mcp.svc.cluster.local:8080/mcp
     authentication:
       enabled: true
+  - path: /recipes/mcp
+    http:
+      url: http://tandoor-mcp.personal-mcp.svc.cluster.local:8080/mcp
+    authentication:
+      enabled: true
   - path: /planner/mcp
     http:
       url: http://transborder-plan.transborder-plan.svc.cluster.local:8081/mcp

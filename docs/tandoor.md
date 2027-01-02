@@ -46,6 +46,14 @@ Before merging:
 - **Database:** the operator's nightly `pg_dumpall` to B2, like every `acid-*` cluster (`docs/backups.md`, Postgres). Restore with `docs/backups/pg-restore.sh`.
 - **Photos:** restic, nightly 02:20 UTC, host `tandoor-media` in the config-tier repo (`cluster/tandoor/restic-cronjob.yaml`). The monthly canary checks a snapshot exists. Restore: `docs/backups.md`, Config volumes.
 
+## ChatGPT and Claude (tandoor-mcp)
+
+Chris's ChatGPT and Claude reach Tandoor through **tandoor-mcp** at `https://mcp.chrismiller.xyz/recipes/mcp` (Dex client `chatgpt-recipes`, Chris only). It handles the pantry, "what can I make" (Tandoor's own `makenow`, ranked toward food that expires soon), meal plans, recipes, URL import, the cooking log and shopping. The household is not on it; they use the web app. How to connect, the token, alerts and revoking: `docs/personal-mcp.md`, "Tandoor token".
+
+- **It acts as Chris**, with his API token (Settings → API shows it, expiring 2037-01-01). Its changes show in Tandoor as his.
+- **It goes through Traefik** by the public URL, like a browser, so nothing in this namespace's NetworkPolicy admits it.
+- **After a Tandoor bump,** run tandoor-mcp's live test (`tests/live.rs`; the README says how) with a short-lived token. 2.7.12 already had one API call that answered 500 on valid input.
+
 ## Things to know
 
 - **AI features are off** (`SPACE_AI_ENABLED=0`, Chris's call on 2027-01-01). ChatGPT does that work through tandoor-mcp. To turn them on, set it to `"1"` and add a provider in Tandoor's settings.

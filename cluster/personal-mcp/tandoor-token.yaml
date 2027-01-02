@@ -1,0 +1,14 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: tandoor-token
+  namespace: personal-mcp
+spec:
+  encryptedData:
+    token: AgCwTQI8Bwdqe8yqLTOCHOyIhixuBm7sQZqBKeYSm+cImulfzY/HuaTfk9Z0s8JgP8drSu9KO3hzAj3n5dW3gCQ2L3oWXSTF/TvE6TDvQMvyAdzSgZ4mfAAtgeN5SciIOkilSwXwE0J4xBAeyj5VBvyREUXwdYl2/58sDFmGIov76ZkUHn6IfQCK9G7j1yqHF3SantJjxrzWaMejQDH3rxdU5M2OpiEVfHi40UgHGJnN5UOkUToAHABVlk0AMow1B8Avy/xLfQW0oYgzyhWyXFs5k+RPpQATgU+cHr95aSwLY7PcEvlOjUMjrHxSGkCElK7rwucP5VaCa3ViTKS0dyw6iq2aSa+0TdOB+l43p4Pucim8YBBw+QPw0cJobsQVFWbUPJ5f9fOHiyIoPz8gvhENnhjUwJy1NqoBkwPnUWA/fsa6keOYm3JdGCZo51Ilqi/N5KNH5477iGEeuCdcj9lqAVHNEJdZzARkXTWayVfKu/+Vm16+AqvXWoahtCKHkYlIBkK234uT/IHTThMLUmlQ4bhN7q9jLHBvojrfMNTHpl71Fzyn2iKn8mYwSQMghAHqjnQoaBk+Oz49nBhbtZ6TlCpCeldEwVb5RidjLv24Jcbhn/HEkfhM2U1eeBRu0EXbrc4MI0qhEiXnSaewfRlnqhP3AJgB8y747O3ekQdpJ6fQ2T4mWhfNGgNpwvHQvkmudGsejFI4v5wlKj/K7Kyl1s5+D/uo+0+Me9MsXBGAGua7+LhQ1xfM
+  template:
+    metadata:
+      name: tandoor-token
+      namespace: personal-mcp
+    type: Opaque
