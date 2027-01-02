@@ -1,6 +1,6 @@
 # Tandoor recipes for the household, and tandoor-mcp for Chris — design
 
-Status: **signed off 2027-01-01** (stage 1 go; host `recipes.chrismiller.xyz`; Tandoor AI off). **Stage 1 deployed 2027-01-01**: Chris signed in through Dex and owns the space "Home"; the first dump and restic snapshot succeeded. Still to check: phone sign-in, an un-invited account refused, a household member's invite, URL import. **Stage 2 passed 2027-01-01** (§4). Stage 3 waits for those checks.
+Status: **signed off 2027-01-01** (stage 1 go; host `recipes.chrismiller.xyz`; Tandoor AI off). **Stage 1 deployed 2027-01-01**: Chris signed in through Dex and owns the space "Home"; the first dump and restic snapshot succeeded. Still to check: phone sign-in, an un-invited account refused, a household member's invite, URL import. **Stage 2 passed 2027-01-01** (§4). **Stage 3 deployed 2027-01-01** (§5), started alongside the stage 1 checks by Chris's call; its gate is Chris connecting in ChatGPT.
 
 ## 1. Goal and decisions so far
 
@@ -131,6 +131,8 @@ The runbook's "Adding another Chris-only server" list:
 - `docs/auth.md`.
 
 **Stage 3 gate:** Chris connects in ChatGPT, asks "what can I make tonight", and does one pantry edit as a dry run and then for real.
+
+**Stage 3 deployed 2027-01-01** (homeops `e61d2eb7`, `f6928c9c`): Dex client `chatgpt-recipes`, the admin gate, the gateway and Ingress path, and Deployment `tandoor-mcp` pinned `sha-486e57a:efb9db96…`. Its Tandoor API token (chris, `read write`) was minted in the pod with Chris's OK and expires 2037-01-01; Tandoor requires an expiry, and `TandoorMcpTokenRefused` catches a revoked one. The first pod could not read the 0400 token file without `fsGroup`; fixed in `f6928c9c`. Checked: the start log says Tandoor accepts the token, Dex sends `chatgpt-recipes` on to Google and refuses an unknown client, `/recipes/mcp` answers 401 with its own resource metadata, and Prometheus scrapes it with `tandoor_mcp_token_ok` 1. Still to do: the gate above.
 
 ## 6. Rollback
 
