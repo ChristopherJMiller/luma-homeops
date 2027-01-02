@@ -59,6 +59,7 @@ resources:
   - prometheus-snmp-exporter.yaml
   - sealed-secrets.yaml
   - share.yaml
+  - tandoor.yaml
   - telephony.yaml
   - telephony-release.yaml
   - traefik.yaml

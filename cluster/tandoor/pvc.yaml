@@ -1,0 +1,13 @@
+---
+# Recipe photos and other uploads (MEDIA_ROOT). Backed up nightly by restic
+# (restic-cronjob.yaml, host tandoor-media). Not latency-sensitive: HDD tier.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tandoor-media
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: rook-ceph-block
+  resources:
+    requests:
+      storage: 5Gi

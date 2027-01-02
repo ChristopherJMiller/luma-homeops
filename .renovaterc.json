@@ -93,6 +93,12 @@
       ]
     },
     {
+      "matchManagers": ["kubernetes"],
+      "matchPackageNames": ["vabene1111/recipes", "docker.io/vabene1111/recipes"],
+      "automerge": false,
+      "description": "Tandoor Recipes (cluster/tandoor/tandoor.yaml). Every container start runs `manage.py migrate`, so any bump, a patch or digest included, changes the household database schema, and reverting the pin does not undo it. Before merging: read the release notes for every version in the range, then take a manual dump (docs/tandoor.md, Upgrades)."
+    },
+    {
       "matchFileNames": ["cluster/kube-network-policies/upstream-install.yaml"],
       "enabled": false,
       "description": "Vendored byte-identical from upstream v1.1.3; its image line (v1.1.2) is overridden by daemonset-patch.yaml."

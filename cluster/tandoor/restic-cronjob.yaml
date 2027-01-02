@@ -1,0 +1,100 @@
+---
+# Nightly restic snapshot of Tandoor's media (recipe photos, PVC tandoor-media)
+# into the config tier's restic repo (docs/backups.md, host tandoor-media).
+# Copied from ci-dispatch's job: the PVC is RBD (RWO), so the pod runs on
+# Tandoor's node (podAffinity) and mounts it read-only, as nobody (boot.sh makes
+# the media tree world-readable), so no root and no DAC_OVERRIDE. Credentials: the
+# SealedSecret restic-config.yaml, a copy of the config tier's. Network:
+# restic-networkpolicy.yaml. Alerts: cluster/backups (stale, never succeeded,
+# failed); the monthly canary checks a snapshot of this host exists.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: restic-tandoor
+  labels:
+    app.kubernetes.io/name: restic-backup
+    backup-tier: config
+spec:
+  schedule: "20 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: restic-backup
+        spec:
+          restartPolicy: Never # each attempt keeps its pod (and logs); OnFailure deletes them at backoffLimit
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: tandoor
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534 # nobody, as Tandoor runs
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: restic
+              image: ghcr.io/restic/restic:0.20.0@sha256:ccb3af1abb107769156f339823d746722eba67bed2d0590a775a566ae7fc2454
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              envFrom:
+                - secretRef:
+                    name: restic-config
+              env:
+                - name: RESTIC_CACHE_DIR
+                  value: /cache
+                # restic and its TLS stack look under HOME; the root is read-only.
+                - name: HOME
+                  value: /tmp
+                - name: RESTIC_HOST
+                  value: tandoor-media
+              command: ["/bin/sh"]
+              args:
+                - -c
+                - |
+                  set -eu
+                  echo "restic backup $RESTIC_HOST start $(date -u +%FT%TZ)"
+                  restic backup /data --host "$RESTIC_HOST" --tag tandoor --tag config --retry-lock 15m --no-scan --cleanup-cache
+                  restic snapshots --host "$RESTIC_HOST" --latest 1 --compact
+                  echo "restic backup $RESTIC_HOST done $(date -u +%FT%TZ)"
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                  readOnly: true
+                - name: cache
+                  mountPath: /cache
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: "1"
+                  memory: 512Mi
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: tandoor-media # pvc.yaml
+                readOnly: true
+            - name: cache
+              emptyDir: {}
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi

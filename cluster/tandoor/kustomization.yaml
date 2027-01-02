@@ -1,0 +1,28 @@
+---
+# Tandoor Recipes for the household at recipes.chrismiller.xyz, Dex sign-in,
+# invite-only accounts. Runbook: docs/tandoor.md. Design:
+# docs/superpowers/specs/2027-01-01-tandoor-design.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: tandoor
+resources:
+  - namespace.yaml
+  - logical-backup-s3.yaml
+  - patroni-restapi.yaml
+  - restic-config.yaml
+  - app.yaml
+  - psql.yaml
+  - pvc.yaml
+  - tandoor.yaml
+  - netpol.yaml
+  - restic-networkpolicy.yaml
+  - restic-cronjob.yaml
+patches:
+  - target: {kind: SealedSecret, name: patroni-restapi}
+    patch: |- # fail-closed dependency of every Spilo pod (D7): never prune it
+      apiVersion: bitnami.com/v1alpha1
+      kind: SealedSecret
+      metadata:
+        name: patroni-restapi
+        annotations:
+          argocd.argoproj.io/sync-options: Prune=false

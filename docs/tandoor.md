@@ -1,0 +1,52 @@
+# Tandoor — the household's recipes, pantry and meal plans
+
+`https://recipes.chrismiller.xyz`, namespace `tandoor`, Argo app `tandoor`, config `cluster/tandoor/`. Design and decisions: `docs/superpowers/specs/2027-01-01-tandoor-design.md`.
+
+| Piece | Where |
+|---|---|
+| Tandoor 2.7.x (`vabene1111/recipes`, bundled nginx on 8080, gunicorn on a unix socket) | `cluster/tandoor/tandoor.yaml` |
+| Database `acid-tandoor` (2 members, ssd tier) | `cluster/tandoor/psql.yaml` |
+| Recipe photos, PVC `tandoor-media` | `cluster/tandoor/pvc.yaml` |
+| Sign-in: Dex static client `tandoor` | `cluster/dex/config.secret.yaml`, and the same secret in `cluster/tandoor/app.secret.yaml` |
+| Network: Traefik in; DNS, the database and the internet (80/443) out | `cluster/tandoor/netpol.yaml` |
+
+## Signing in
+
+Dex is the only way in (`SOCIALACCOUNT_ONLY=1`, so there is no password login). The button reads "Google or Microsoft".
+
+**Accounts are invite-only.** With `ENABLE_SIGNUP=0`, Tandoor 2.7.12 creates an account from a Dex sign-in only when the browser carries a valid, unused invite link (`cookbook/helper/social_adapter.py`). Dex itself admits any Google or Microsoft account, so the invite links are the allowlist, as `autoRegister: false` is for Immich. A stranger who signs in through Dex gets no account.
+
+**To add someone:**
+1. In Tandoor's space settings, make an invite link for the household space with group `user` (or `admin`).
+2. Send it to them. They open it, press "Google or Microsoft" and sign in. The account is created in the space.
+
+An invite link is single-use unless it is made reusable. Never make a reusable one.
+
+**To remove someone:** remove them from the space in Tandoor's space settings, or deactivate the user in Django admin (`/admin/`). Dex has no per-app list to edit.
+
+**Bootstrap** (done once on 2027-01-01, kept for a rebuild):
+1. Deploy without the Ingress. The `/setup/` page lets anyone create the first admin while no user exists, so it must not be public.
+2. In the pod, create an unusable-password superuser, a space, and a one-day admin invite: `kubectl -n tandoor exec deploy/tandoor -- /opt/recipes/venv/bin/python manage.py shell` (the commands are in the 2027-01-01 commit message).
+3. Add the Ingress. Chris opens the invite and signs in through Dex. Then mark his user `is_superuser` and `is_staff` from the same shell, make him the space's `created_by`, and delete the bootstrap user.
+
+## Upgrades
+
+Renovate opens a PR for each new `vabene1111/recipes` version and **never automerges it**: every start runs `manage.py migrate`, so reverting the pin does not undo a schema change.
+
+Before merging:
+1. Read the release notes for every version in the range (github.com/TandoorRecipes/recipes/releases).
+2. Take a manual dump: `kubectl -n tandoor create job --from=cronjob/logical-backup-acid-tandoor pre-upgrade-$(date +%Y%m%d)`, and wait for it to finish.
+3. Merge. The pod is `Recreate`: down for a minute or two while it migrates.
+
+## Backups
+
+- **Database:** the operator's nightly `pg_dumpall` to B2, like every `acid-*` cluster (`docs/backups.md`, Postgres). Restore with `docs/backups/pg-restore.sh`.
+- **Photos:** restic, nightly 02:20 UTC, host `tandoor-media` in the config-tier repo (`cluster/tandoor/restic-cronjob.yaml`). The monthly canary checks a snapshot exists. Restore: `docs/backups.md`, Config volumes.
+
+## Things to know
+
+- **AI features are off** (`SPACE_AI_ENABLED=0`, Chris's call on 2027-01-01). ChatGPT does that work through tandoor-mcp. To turn them on, set it to `"1"` and add a provider in Tandoor's settings.
+- **URL import** fetches any page a member names. The NetworkPolicy lets the app reach only the internet on 80/443, its database and DNS, never the cluster, the LAN or the router.
+- **Photos under `/media` are served without a sign-in check** (upstream's design: nginx serves them, and the names are random).
+- **No official mobile app.** The web app works on phones and can be added to the home screen.
+- **Probes send `Host: recipes.chrismiller.xyz`**: Django answers 400 to a Host it does not know.

@@ -78,6 +78,7 @@ spec:
                   gonic|/data/gonic.db
                   satellites-cephfs|-
                   ci-dispatch-ledger|-
+                  tandoor-media|-
                   EOF
                   [ "$fail" = 0 ] && echo "restic canary OK $(date -u +%FT%TZ)" || { echo "restic canary FAILED"; exit 1; }
               volumeMounts:

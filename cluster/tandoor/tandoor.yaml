@@ -1,0 +1,175 @@
+---
+# Tandoor Recipes, the household's recipes, pantry, meal plans and shopping list.
+# Runbook: docs/tandoor.md. Design: docs/superpowers/specs/2027-01-01-tandoor-design.md.
+#
+# Sign-in is Dex only (Tandoor is its own Dex client "tandoor", the Immich
+# pattern): SOCIALACCOUNT_ONLY leaves no password login. ENABLE_SIGNUP=0 means
+# a Dex sign-in creates an account ONLY when the browser carries a valid, unused
+# Tandoor invite link (cookbook/helper/social_adapter.py at 2.7.12). Dex admits
+# any Google or Microsoft account, so the invite links are the allowlist.
+#
+# The image bundles nginx (port 8080 here, as non-root) in front of gunicorn on a
+# unix socket. Each start runs migrate and collectstatic (staticfiles is an
+# emptyDir). nginx serves /media without a sign-in check (upstream's design; the
+# file names are random).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tandoor
+  labels:
+    app.kubernetes.io/name: tandoor
+spec:
+  replicas: 1
+  # The media PVC is RWO, and two versions must not migrate at once.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tandoor
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tandoor
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534 # nobody; boot.sh and nginx's temp paths are written for non-root
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tandoor
+          # Renovate re-pins; never automerged (.renovaterc.json): every start migrates.
+          image: vabene1111/recipes:2.7.12@sha256:03b17d8e70b94ea940df0e2d4ce39eacf25f89e8e1d15faeab44d69db6aea2d4
+          securityContext:
+            allowPrivilegeEscalation: false
+            # boot.sh writes nginx's config into /opt/recipes/http.d at start.
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: TANDOOR_PORT
+              value: "8080"
+            - name: TZ
+              value: America/Los_Angeles
+            - name: GUNICORN_WORKERS
+              value: "2"
+            - name: ALLOWED_HOSTS
+              value: recipes.chrismiller.xyz
+            - name: CSRF_TRUSTED_ORIGINS
+              value: https://recipes.chrismiller.xyz
+            # Traefik, then the bundled nginx, each append to X-Forwarded-For.
+            - name: ALLAUTH_TRUSTED_PROXY_COUNT
+              value: "2"
+            - name: SECRET_KEY_FILE
+              value: /etc/tandoor/secret-key
+            # Sign-in: Dex only, invite-only accounts (header above).
+            - name: SOCIAL_PROVIDERS
+              value: allauth.socialaccount.providers.openid_connect
+            - name: SOCIALACCOUNT_PROVIDERS_FILE
+              value: /etc/tandoor/socialaccount-providers
+            - name: SOCIALACCOUNT_ONLY
+              value: "1"
+            - name: ENABLE_SIGNUP
+              value: "0"
+            - name: SOCIAL_DEFAULT_ACCESS
+              value: "0"
+            # Tandoor's own AI features stay off (Chris, 2027-01-01): ChatGPT
+            # does that work through tandoor-mcp.
+            - name: SPACE_AI_ENABLED
+              value: "0"
+            - name: DB_ENGINE
+              value: django.db.backends.postgresql
+            - name: POSTGRES_HOST
+              value: acid-tandoor
+            - name: POSTGRES_PORT
+              value: "5432"
+            - name: POSTGRES_DB
+              value: tandoor
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef: {name: tandoor.acid-tandoor.credentials.postgresql.acid.zalan.do, key: username}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: tandoor.acid-tandoor.credentials.postgresql.acid.zalan.do, key: password}
+            - name: DB_OPTIONS
+              value: '{"sslmode": "require"}'
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: media
+              mountPath: /opt/recipes/mediafiles
+            - name: static
+              mountPath: /opt/recipes/staticfiles
+            - name: tmp
+              mountPath: /tmp
+            - name: app-secrets
+              mountPath: /etc/tandoor
+              readOnly: true
+          # Django refuses a Host it does not know (400), so every probe names it.
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+              httpHeaders:
+                - {name: Host, value: recipes.chrismiller.xyz}
+                - {name: X-Forwarded-Proto, value: https}
+            # The first start migrates an empty database and collects static files.
+            periodSeconds: 10
+            failureThreshold: 90
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+              httpHeaders:
+                - {name: Host, value: recipes.chrismiller.xyz}
+                - {name: X-Forwarded-Proto, value: https}
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+              httpHeaders:
+                - {name: Host, value: recipes.chrismiller.xyz}
+                - {name: X-Forwarded-Proto, value: https}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 4
+          resources:
+            requests:
+              cpu: 50m
+              memory: 384Mi
+            limits:
+              memory: 1Gi
+      volumes:
+        - name: media
+          persistentVolumeClaim:
+            claimName: tandoor-media
+        - name: static
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: app-secrets
+          secret:
+            secretName: tandoor-app
+            defaultMode: 0440 # root:65534 via fsGroup; the group bit is what lets nobody read it
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tandoor
+  labels:
+    app.kubernetes.io/name: tandoor
+spec:
+  selector:
+    app.kubernetes.io/name: tandoor
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

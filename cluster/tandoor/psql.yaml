@@ -1,0 +1,46 @@
+---
+# Tandoor's database. Same shape as acid-royaltracker: two members on the ssd
+# tier, nightly pg_dumpall to B2 (docs/backups.md, Postgres), Patroni REST auth.
+# Every Tandoor start runs `manage.py migrate`, so take a manual dump before
+# merging an image bump (docs/tandoor.md, Upgrades).
+apiVersion: acid.zalan.do/v1
+kind: postgresql
+metadata:
+  name: acid-tandoor
+  labels:
+    app: postgresql
+    cluster: acid-tandoor
+spec:
+  enableLogicalBackup: true # nightly pg_dumpall -> B2, docs/backups.md
+  databases:
+    tandoor: tandoor
+  numberOfInstances: 2
+  spiloRunAsUser: 101
+  spiloRunAsGroup: 103
+  spiloFSGroup: 103
+  postgresql:
+    version: '16'
+    parameters:
+      synchronous_commit: "off"
+      log_min_error_statement: "error" # explicit PG default, as on the other clusters
+  patroni:
+    failsafe_mode: true
+  env: # Patroni REST API auth — docs/backups.md, Postgres
+    - name: PATRONI_RESTAPI_USERNAME
+      valueFrom: {secretKeyRef: {name: patroni-restapi, key: username}}
+    - name: PATRONI_RESTAPI_PASSWORD
+      valueFrom: {secretKeyRef: {name: patroni-restapi, key: password}}
+  teamId: acid
+  users:
+    # No superuser: the extensions Tandoor's migrations create (pg_trgm,
+    # unaccent) are trusted, so the database owner may create them.
+    tandoor: []
+  volume:
+    size: 5Gi
+    storageClass: rook-ceph-block-ssd
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 512Mi

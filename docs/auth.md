@@ -181,7 +181,7 @@ first one that works.
 | **Gate only** | the *arr stack, SABnzbd, share | The app has no user model worth wiring, or a single shared login. oauth2-proxy is the whole story. |
 | **Gate + the app's own login** | Argo CD (`ci.`), Grafana (`dashboard.`) | Admin tier in front of the app's local admin login (2026-12-05 audit: both were public behind their own login alone). Argo's GitHub webhook, `/api/webhook`, has its own Exact-path Ingress outside the gate and is HMAC-checked against a shared secret (`cluster/argo-cd/github-webhook.secret.yaml`). |
 | **Gate + header SSO** | Ombi | oauth2-proxy's `X-Auth-Request-Email` (already in `authResponseHeaders` on both `*-auth` middlewares) *is* the login. Ombi's header auth resolves or creates the user from it. See `docs/ombi.md`. |
-| **Native OIDC, no gate** | Immich | The app is its own Dex client with its own user list and does the redirect itself. Necessary when a mobile app must authenticate — it cannot complete a forward-auth redirect. See `docs/immich.md`. |
+| **Native OIDC, no gate** | Immich, Tandoor | The app is its own Dex client with its own user list and does the redirect itself. Necessary when a mobile app must authenticate — it cannot complete a forward-auth redirect. See `docs/immich.md`. Tandoor (`recipes.`) admits a Dex sign-in only with one of its own invite links (`docs/tandoor.md`). |
 
 `mediadav.` has no SSO gate: WebDAV clients cannot follow a login redirect.
 It is LAN-only instead (an `ipAllowList` on its Ingress), behind httpd basic auth (`cluster/media/mediadav.yaml`).

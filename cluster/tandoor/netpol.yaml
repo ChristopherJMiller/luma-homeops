@@ -1,0 +1,64 @@
+---
+# Tandoor's app pod only. Postgres and the backup jobs are not selected (as in
+# the other acid-* namespaces; restic has its own policy).
+#
+# Ingress: Traefik only. Egress is the point: URL import fetches any page a
+# member names, so the app may reach the internet on 80/443, its database and
+# DNS, and nothing else in the cluster, the LAN, the tailnet or the router
+# (no server-side request forgery into the house). Dex is reached on its public
+# name, which resolves to the WAN /25 (443 only).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tandoor
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tandoor
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: traefik}
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - podSelector:
+            matchLabels:
+              application: spilo
+              cluster-name: acid-tandoor
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - ipBlock:
+            cidr: 152.44.247.0/25
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8 # pods 10.244.0.0/16, Services 10.96.0.0/12
+              - 100.64.0.0/10 # CGNAT, the tailnet behind the router
+              - 127.0.0.0/8
+              - 169.254.0.0/16 # link-local, metadata-style addresses
+              - 172.16.0.0/12
+              - 192.168.0.0/16 # LAN, nodes, BMCs, KVM, voice VLAN, switch OOB, LB IPs
+              - 224.0.0.0/4 # multicast
+              - 240.0.0.0/4
+              - 152.44.247.0/25 # our WAN /25: 443 only, above
+      ports:
+        - {protocol: TCP, port: 80}
+        - {protocol: TCP, port: 443}
