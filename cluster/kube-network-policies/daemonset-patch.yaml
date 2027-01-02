@@ -19,7 +19,7 @@ spec:
         - operator: Exists
       containers:
         - name: kube-network-policies
-          image: registry.k8s.io/networking/kube-network-policies:v1.1.3@sha256:d9350ce205a63ba85c67795191304cef0318d084422ca44da49c4655eeba300d
+          image: registry.k8s.io/networking/kube-network-policies:v1.2.0@sha256:233b2d9ed29c9b55a9d1afff05bca83aa46b82e9ac5922d69d8c9252a9f6514c
           args:
             - /bin/netpol
             - --hostname-override=$(MY_NODE_NAME)
